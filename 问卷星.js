@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         问卷星答题配置助手（增强版）
 // @namespace    https://wjx.panel.local
-// @version      2.0.2
+// @version      2.0.3
 // @description  问卷星填写辅助工具：识别常见题型，按比例或次数配置选项，支持评分星级、关联题、多页填写、预览、配置导入导出和失败恢复。自动批量提交可能触发网站风控，请仅在获得授权的问卷中使用。
+// @updateLog 2.0.3 - 修「导入自己导出的配置必定失败」：0.1.0 到 2.0.2 所有版本的导出功能都是好的、导入功能全都是坏的，用户手里任何一份旧配置（0.1.x 的、2.0.0 的、2.0.1 的）都导不进去，提示却统一是「配置文件解析失败，请检查 JSON 格式」，于是只能怀疑文件本身坏了。根因在 mergeConfig：它写的是 previous.weights.length === question.weights.length，而问卷星扫描出的填空组（gapfill，如「出生日期：__年__月__日」）和文本题（text）根本没有 weights 字段，normalizeImportedConfig 又照例给每道导入题补上 weights: []，两者一叠加，读 question.weights.length 时抛 TypeError: Cannot read properties of undefined (reading 'length')。真正的致命之处是 importConfigFromFile 把 JSON.parse 和 applyImportedConfig 塞进了同一个 try/catch，这个 TypeError 被吞掉后直接报成「JSON 格式错误」。本次修三处：① mergeConfig 的 weights 分支显式判 Array.isArray(question.weights)，text 分支同样对 question.content 兜底（导入的 text 题不带 content）；② applyImportedConfig 里同名逻辑一并加固；③ 解析与应用拆成两个 try——JSON 坏了就说 JSON 坏了，应用阶段出错则提示「配置读取成功但应用时出错，请反馈该文件」，并走 logWarning 把真实异常写进控制台，不再让合法文件背上「格式错误」的锅。断言 208 → 215。
 // @updateLog 2.0.2 - 只修行为正确性，不加功能：3 处「配置写对了、结果却相反」的缺陷，都在第 30 题（Qw71Alf）上复现，修完断言 186 → 208。① 未配项数上限的多选题会自行凑数：第 30 题卷面只写了 req='1'（必答），没有 minvalue/maxvalue，extractSelectionLimits 于是给出 min=1/max=0，pickMultipleIndices 把上限退化成硬编码的 3，count 在 1~3 之间随机。用户只给「无」配了权重 3，抽到 2~3 项时正权重池只剩一项，随即回落到零权重项填坑 —— 实测 20000 次里 66.8% 的答卷除了「无」还多勾了 1~2 项（甜点/油炸食品/喝粥…），面板上写的 0 等于没写。现在随机上限先用「正权重项数」封顶：正权重只有 1 项就只选 1 项。minSelections 是卷面硬要求（问卷星会校验「至少选 N 项」），不参与封顶，否则用户明确要求选 2 项时提交会被拦。② 排他项与具体项可以共存：第 30 题的「无」「拒绝回答或不清楚」语义上等于「其余都不选」，但问卷星前端不校验这层（三者能同时勾上并顺利提交），脚本之前也没有任何互斥逻辑，产出的就是「甜点 + 无 + 拒绝回答」这种自相矛盾的答卷。现在新增 isExclusiveOptionLabel/resolveExclusiveIndices，命中排他项时保留具体项、丢弃排他项，全是排他项时只留一个；判定分短词（无/没有，必须整词匹配，避免把「无所事事」误判）与短语（拒绝回答/以上都不是/不清楚，允许后接其他字）两档。③ 内嵌填空把数字填进只收字母的框：第 30 题题面写明「请注意填写频率【下列字母】…a. 每天 b. 5-6天/周 c. 3-4天/周 d. 1-2天/周 e. 1-3天/月 f. 少于1天/月」，但 suggestInlineValueByLabel 只看选项标签（「油炸食品」「甜点」这类没有任何单位信息的词）去匹配 岁/两/mL/克/度，匹配不到就落到 randomInt(1,10)——面板里那些「油炸食品=2、甜点=3」就是这么来的，数据质量上是错的。现在新增 extractLetterChoices 从题干提示与输入框 placeholder 里抽字母枚举，按 a~f 随机；字母分支必须先于数字分支，否则「5-6天/周」里的 5、6 会把答案引到数字上。题干提示一并存进模型（inlineHint），分页后按模型「一键随机」也能拿到取值范围。
 // @updateLog 2.0.0 - 版本号里程碑：0.1.x 系列收束为 2.0.0，本版**不含功能改动**，内容与 0.1.20 完全一致。之所以一次性跨过 1.x：0.1.16-0.1.20 五个版本把「填写正确性」从事件契约层（keyup/blur/click 复刻、GB 11643 校验位、内嵌填空 otherTextEvent）到配置同步层（分页后模型驱动 collectCurrentQuestionsFromDom、randomizeAllQuestions 覆盖全页）都补齐了，配上 161 项自动化断言，才算第一份敢让人长期用的稳定版；0.1.x 的名字已不足以描述它。历史条目原样保留在下方，未做删改。
 // @updateLog 0.1.20 - 面板重做与题目分页：① 按设计稿重做面板视觉（纯 CSS 实现，不引入 Tailwind CDN，避免 @grant none 下的外部依赖与断网失效）：标题栏加品牌图标、统计卡改渐变、分配模式改分段控件、主 CTA 拆到常驻底部操作栏。② 面板改为纯固定定位（position: fixed，右上角），移除 0.1.1 引入的拖拽逻辑与 _PANEL_POSITION 位置记忆——可拖动在多页问卷里经常被误拖到屏幕外且无法找回。③ 题目列表改为「列表内独立滚动 + 分页控件」：默认 10 题/页，支持每页条数（10/20/50/200）、上一页/下一页、页码直接跳转，并与搜索/题型筛选联动（改筛选自动回第 1 页，标题旁显示「已匹配 x / y 道」，无匹配给出明确空态）。这解决了题目多时必须一直往下翻的问题：147 题时面板渲染从 55.6ms 降到 27.1ms、卡片数从 148 张恒定降到 10 张，且此时已快于上游原版（35.3ms）。④ 分页的关键安全改动：collectCurrentQuestionsFromDom 改为模型驱动——旧实现「以 DOM 卡片为准重建配置数组」，分页后 DOM 只有当前页卡片，任何 syncStateFromDom+saveConfig 都会把未渲染页的配置从 localStorage 静默抹掉；现在以 State.config.questions 为骨架，只覆盖当前 DOM 中存在的卡片的可编辑字段。⑤ 同源缺陷一并修复：randomizeAllQuestions 旧实现遍历 DOM 卡片，分页后「一键随机全部」只会随机当前页，其余题的旧值会一直带到提交；现在改为按模型遍历全部题目并顺带回写已渲染卡片，同时把父子排序从「按卡片排序」改为「按模型关联深度排序」（卡片排序在分页后找不到父题，数量模式下会让子题按父题旧值算次数）。
@@ -1931,14 +1932,27 @@
                 });
             }
             if (question.type === 'text') {
-                next.content = Array.isArray(previous.content) && previous.content.length ? previous.content.slice() : question.content.slice();
+                // 扫描结果与导入结果都不保证带 content（normalizeImportedConfig 会给每道题补
+                // weights: []，但不会补 content；text 题扫描出的原值走 textRequirement 分支）。
+                // 两侧都做兜底，否则缺字段时 .slice() 抛 TypeError，被 importConfigFromFile
+                // 的 catch 吞成「配置文件解析失败」，用户以为 JSON 坏了。
+                next.content = Array.isArray(previous.content) && previous.content.length
+                    ? previous.content.slice()
+                    : (Array.isArray(question.content) ? question.content.slice() : []);
             } else if (question.type === 'slide') {
                 next.minScore = clampScore(previous.minScore, question.minScore);
                 next.maxScore = clampScore(previous.maxScore, question.maxScore);
                 if (next.maxScore < next.minScore) {
                     next.maxScore = next.minScore;
                 }
-            } else if (Array.isArray(previous.weights) && previous.weights.length === question.weights.length) {
+            } else if (Array.isArray(previous.weights)
+                && Array.isArray(question.weights)
+                && previous.weights.length === question.weights.length) {
+                // question.weights 必须显式判数组：填空组（gapfill）、身份证/号码等题型扫描结果
+                // 根本没有 weights 字段，旧写法 question.weights.length 直接抛
+                // TypeError: Cannot read properties of undefined (reading 'length')。
+                // 这是「导入自己导出的配置必失败」的根因——normalizeImportedConfig 会给导入题补
+                // weights: []，于是 previous.weights 有值、question.weights 为 undefined。
                 next.weights = previous.weights.slice();
             }
             return next;
@@ -2165,11 +2179,22 @@
         }
         const reader = new FileReader();
         reader.onload = () => {
+            // 解析与应用必须分开 try：两者放在同一个 catch 里时，applyImportedConfig 内部
+            // 的任何异常（字段缺失、本地存储写满…）都会被报成「请检查 JSON 格式」，
+            // 用户拿着完全合法的文件也查不出问题。
+            let raw = null;
             try {
-                const raw = JSON.parse(String(reader.result || ''));
-                applyImportedConfig(raw);
+                raw = JSON.parse(String(reader.result || ''));
             } catch (error) {
                 showToast('配置文件解析失败，请检查 JSON 格式。');
+                logWarning('配置文件 JSON 解析失败', error);
+                return;
+            }
+            try {
+                applyImportedConfig(raw);
+            } catch (error) {
+                showToast('配置文件读取成功，但应用时出错，请反馈该文件。');
+                logWarning('应用导入配置失败', error);
             }
         };
         reader.onerror = () => {
@@ -5136,7 +5161,9 @@
             if (next.maxScore < next.minScore) {
                 next.maxScore = next.minScore;
             }
-        } else if (Array.isArray(previous.weights) && previous.weights.length === question.weights.length) {
+        } else if (Array.isArray(previous.weights)
+            && Array.isArray(question.weights)
+            && previous.weights.length === question.weights.length) {
             next.weights = previous.weights.slice();
         }
         return next;

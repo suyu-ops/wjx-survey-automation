@@ -81,7 +81,7 @@ load('cleanText', 'clampScore', 'escapeHtml', 'trimOptionPrefix', 'dedupeTexts',
   'normalizeDistributionMode', 'getQuestionTypeLabel', 'formatRequirementHint',
   'readNumericBound', 'getMatrixRowIndexBase', 'getMatrixQuotaRowIndex',
   'isExclusiveOptionLabel', 'resolveExclusiveIndices', 'extractLetterChoices',
-  'suggestInlineValueByLabel');
+  'suggestInlineValueByLabel', 'mergeConfig', 'findMatchingQuestion', 'mergeOptionFills');
 
 // 需要别名的
 globalThis.isElementVisible = () => true;
@@ -388,6 +388,69 @@ console.log('\n===== 16. 题干字母枚举 =====');
   ok(/^\d+$/.test(suggestInlineValueByLabel('（请填写）mL')), '无提示时 mL 仍填数字');
   const liang = Number(suggestInlineValueByLabel('（请填写）两'));
   ok(liang >= 1 && liang <= 5, '「两」仍在 1~5');
+}
+
+console.log('\n===== 14. 配置导入不能因缺字段而崩溃（回归） =====');
+// 缺陷背景：normalizeImportedConfig 会给每道导入题补 weights: []，但问卷星扫描出的
+// 填空组(gapfill)/文本题(text) 根本没有 weights 或 content 字段。旧 mergeConfig 写的是
+//     previous.weights.length === question.weights.length
+// 读 question.weights.length 时抛 TypeError，被 importConfigFromFile 的 catch 吞成
+// 「配置文件解析失败，请检查 JSON 格式」。该缺陷从初始提交(2026-08-05)就存在，
+// 因此 0.1.x 到 2.0.2 所有版本都无法导入自己导出的文件。
+{
+  const scanned = [
+    { id: '6', type: 'radio', optionLabels: ['A', 'B'], weights: [1, 1] },
+    { id: '31', type: 'text', content: ['页面默认值'], textRequirement: 'number' },
+    { id: '5', type: 'gapfill', gapLabels: ['年', '月', '日'], gapValues: ['2000', '1', '1'], rowCount: 3 },
+    { id: '223', type: 'matrix', optionLabels: ['A', 'B', 'C'], weights: [1, 1, 1] }
+  ];
+  // 导入结果：每道题都被归一化成带 weights 数组，text 题则完全没有 content 字段
+  const imported = {
+    targetCount: 30,
+    distributionMode: 'ratio',
+    questions: [
+      { id: '6', type: 'radio', weights: [5, 0] },
+      { id: '31', type: 'text', weights: [] },
+      { id: '5', type: 'gapfill', weights: [], gapValues: ['1999', '9', '9'] },
+      { id: '223', type: 'matrix', weights: [0, 7, 0] }
+    ]
+  };
+
+  let merged = null;
+  let threw = null;
+  try {
+    merged = mergeConfig(imported, [], null, scanned);
+  } catch (error) {
+    threw = error;
+  }
+  ok(!threw, '含 gapfill/text 的配置导入不再抛异常（旧实现 TypeError）',
+    threw ? threw.message : undefined);
+  if (merged) {
+    const byId = {};
+    merged.questions.forEach((q) => { byId[q.id] = q; });
+    ok(JSON.stringify(byId['6'].weights) === '[5,0]', '单选权重按导入值生效', byId['6'].weights);
+    ok(JSON.stringify(byId['223'].weights) === '[0,7,0]', '矩阵权重按导入值生效', byId['223'].weights);
+    ok(Array.isArray(byId['31'].content) && byId['31'].content[0] === '页面默认值',
+      'text 题缺 content 时回落到页面默认值，不崩溃', byId['31'].content);
+    ok(JSON.stringify(byId['5'].gapValues) === '["1999","9","9"]',
+      '填空组沿用导入的 gapValues', byId['5'].gapValues);
+  }
+
+  // weights 长度不一致时必须丢弃导入值、保留扫描值（旧行为不能变）
+  const mismatch = mergeConfig(
+    { distributionMode: 'ratio', questions: [{ id: '6', type: 'radio', weights: [1, 2, 3] }] },
+    [], null, [{ id: '6', type: 'radio', optionLabels: ['A', 'B'], weights: [1, 1] }]
+  );
+  ok(JSON.stringify(mismatch.questions[0].weights) === '[1,1]',
+    '权重长度不一致时保留扫描值，不被脏配置覆盖', mismatch.questions[0].weights);
+
+  // 填空组缺 weights 时不能把页面的 gapValues 弄丢
+  const noWeights = mergeConfig(
+    { distributionMode: 'ratio', questions: [{ id: '5', type: 'gapfill', weights: [] }] },
+    [], null, [{ id: '5', type: 'gapfill', gapLabels: ['年'], gapValues: ['2010'], rowCount: 1 }]
+  );
+  ok(JSON.stringify(noWeights.questions[0].gapValues) === '["2010"]',
+    '填空组缺 weights 的导入项仍保留页面 gapValues', noWeights.questions[0].gapValues);
 }
 
 console.log(`\n===== ${pass} passed, ${fail} failed =====`);
