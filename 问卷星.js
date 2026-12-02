@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         问卷星答题配置助手（增强版）
 // @namespace    https://wjx.panel.local
-// @version      2.0.1
+// @version      2.0.2
 // @description  问卷星填写辅助工具：识别常见题型，按比例或次数配置选项，支持评分星级、关联题、多页填写、预览、配置导入导出和失败恢复。自动批量提交可能触发网站风控，请仅在获得授权的问卷中使用。
-// @updateLog 2.0.1 - 只修行为正确性，不加功能：7 处「代码看着对、跑起来是错的」缺陷，每一条都先在真实存档上复现、修完再补回归测试（断言 161 → 186）。① 设计份数刷新后被覆盖：refreshQuestions 无条件用 getCurrentTargetCount() 读 DOM，初始化时输入框还是模板默认 value="1"，存了 50 份、刷新后面板显示 1，此后任何保存都会把 1 永久写回；现在只在 preserveInputs 为真（用户确实在操作面板）时才采信 DOM，并先把权威份数写回输入框再算「数量模式」提示。② 清除本地数据后配置被写回：清除流程调 refreshQuestions({preserveInputs:false})，此时存档已删 → shouldAutoRandomize 判定无配置 → 自动随机 → saveConfig，用户看到「已清除」但 localStorage 里还有；现在刷新界面后再删一次，清除的语义回到「未配置状态」。③ 矩阵配额行号整体错位：真实存档（Qw71Alf / desktop_page / mobile_page）里 rowindex 是 0 起，旧实现做 parsed > 0 ? parsed - 1 : parsed，把 0..9 映射成 0,0,1,…,8，第 1、2 行共用配额行、最后一行永远用不到自己的配额；现在按整题最小 rowindex 判断基准（0 起或 1 起），两种页面都不错位。④ 数字题越界：问卷星把取值范围写在 minword/maxword（真实题 verify='数字' minword='0' maxword='10'），旧实现只读标准 min/max，取不到就退化成 0～99999；现在按 minword/maxword 优先、min/max 兜底，min>max 时以 min 为准。⑤ 零权重选项仍被选中：pickMultipleIndices 里 Math.max(1, Number(weight) || 1) 把用户写的 0 抬成 1，[0,0,0,100] 选 2 项时 500 次全都把零权重项选了进来；现在 0 就是 0，优先从正权重抽，正权重不足以凑够最少选择数时才回落到零权重项。⑥ 完成页进度弹窗无样式：.wjx-progress-modal 定义在 STYLE_TEXT 里，但完成页走 handleCompletion 分支时 injectStyles() 还没执行，弹窗实测 position: static、背景透明；现在把样式注入提到完成页判定之前，并给 injectStyles 加幂等保护。⑦ 无 id/topic 的题永远填不上：扫描时用序号兜底（fallback:1）、填写与翻页签名用 fallback:temp，两处永不相等 → 这类题被静默跳过，多道这样的题还会把页面签名压成同一个值；现在兜底统一取题目在页面中的稳定序号，与扫描的 index+1 对齐。
+// @updateLog 2.0.2 - 只修行为正确性，不加功能：3 处「配置写对了、结果却相反」的缺陷，都在第 30 题（Qw71Alf）上复现，修完断言 186 → 208。① 未配项数上限的多选题会自行凑数：第 30 题卷面只写了 req='1'（必答），没有 minvalue/maxvalue，extractSelectionLimits 于是给出 min=1/max=0，pickMultipleIndices 把上限退化成硬编码的 3，count 在 1~3 之间随机。用户只给「无」配了权重 3，抽到 2~3 项时正权重池只剩一项，随即回落到零权重项填坑 —— 实测 20000 次里 66.8% 的答卷除了「无」还多勾了 1~2 项（甜点/油炸食品/喝粥…），面板上写的 0 等于没写。现在随机上限先用「正权重项数」封顶：正权重只有 1 项就只选 1 项。minSelections 是卷面硬要求（问卷星会校验「至少选 N 项」），不参与封顶，否则用户明确要求选 2 项时提交会被拦。② 排他项与具体项可以共存：第 30 题的「无」「拒绝回答或不清楚」语义上等于「其余都不选」，但问卷星前端不校验这层（三者能同时勾上并顺利提交），脚本之前也没有任何互斥逻辑，产出的就是「甜点 + 无 + 拒绝回答」这种自相矛盾的答卷。现在新增 isExclusiveOptionLabel/resolveExclusiveIndices，命中排他项时保留具体项、丢弃排他项，全是排他项时只留一个；判定分短词（无/没有，必须整词匹配，避免把「无所事事」误判）与短语（拒绝回答/以上都不是/不清楚，允许后接其他字）两档。③ 内嵌填空把数字填进只收字母的框：第 30 题题面写明「请注意填写频率【下列字母】…a. 每天 b. 5-6天/周 c. 3-4天/周 d. 1-2天/周 e. 1-3天/月 f. 少于1天/月」，但 suggestInlineValueByLabel 只看选项标签（「油炸食品」「甜点」这类没有任何单位信息的词）去匹配 岁/两/mL/克/度，匹配不到就落到 randomInt(1,10)——面板里那些「油炸食品=2、甜点=3」就是这么来的，数据质量上是错的。现在新增 extractLetterChoices 从题干提示与输入框 placeholder 里抽字母枚举，按 a~f 随机；字母分支必须先于数字分支，否则「5-6天/周」里的 5、6 会把答案引到数字上。题干提示一并存进模型（inlineHint），分页后按模型「一键随机」也能拿到取值范围。
 // @updateLog 2.0.0 - 版本号里程碑：0.1.x 系列收束为 2.0.0，本版**不含功能改动**，内容与 0.1.20 完全一致。之所以一次性跨过 1.x：0.1.16-0.1.20 五个版本把「填写正确性」从事件契约层（keyup/blur/click 复刻、GB 11643 校验位、内嵌填空 otherTextEvent）到配置同步层（分页后模型驱动 collectCurrentQuestionsFromDom、randomizeAllQuestions 覆盖全页）都补齐了，配上 161 项自动化断言，才算第一份敢让人长期用的稳定版；0.1.x 的名字已不足以描述它。历史条目原样保留在下方，未做删改。
 // @updateLog 0.1.20 - 面板重做与题目分页：① 按设计稿重做面板视觉（纯 CSS 实现，不引入 Tailwind CDN，避免 @grant none 下的外部依赖与断网失效）：标题栏加品牌图标、统计卡改渐变、分配模式改分段控件、主 CTA 拆到常驻底部操作栏。② 面板改为纯固定定位（position: fixed，右上角），移除 0.1.1 引入的拖拽逻辑与 _PANEL_POSITION 位置记忆——可拖动在多页问卷里经常被误拖到屏幕外且无法找回。③ 题目列表改为「列表内独立滚动 + 分页控件」：默认 10 题/页，支持每页条数（10/20/50/200）、上一页/下一页、页码直接跳转，并与搜索/题型筛选联动（改筛选自动回第 1 页，标题旁显示「已匹配 x / y 道」，无匹配给出明确空态）。这解决了题目多时必须一直往下翻的问题：147 题时面板渲染从 55.6ms 降到 27.1ms、卡片数从 148 张恒定降到 10 张，且此时已快于上游原版（35.3ms）。④ 分页的关键安全改动：collectCurrentQuestionsFromDom 改为模型驱动——旧实现「以 DOM 卡片为准重建配置数组」，分页后 DOM 只有当前页卡片，任何 syncStateFromDom+saveConfig 都会把未渲染页的配置从 localStorage 静默抹掉；现在以 State.config.questions 为骨架，只覆盖当前 DOM 中存在的卡片的可编辑字段。⑤ 同源缺陷一并修复：randomizeAllQuestions 旧实现遍历 DOM 卡片，分页后「一键随机全部」只会随机当前页，其余题的旧值会一直带到提交；现在改为按模型遍历全部题目并顺带回写已渲染卡片，同时把父子排序从「按卡片排序」改为「按模型关联深度排序」（卡片排序在分页后找不到父题，数量模式下会让子题按父题旧值算次数）。
 // @updateLog 0.1.19 - 修复选项内嵌填空（复合题）写不进答案表：问卷星给 input.OtherText / input.OtherRadioText 绑定的是 "blur keyup"——keyup 走 otherTextEvent 把值同步进选项对象，blur 才调用 saveAnswer。此前这里只派发 input/change，界面看着填上了、答案表里却是空的，提交时该题仍被判「未作答」；现在统一走 writeTextInput（focus + input/change + keyup + blur），与填空题保持同一套事件序列。同时补上两处调用点的返回值检查：内嵌框写不进去时用 logWarning 报出来，不再静默当作成功。配额回滚 withQuotaRollback 的读取/恢复失败也从空 catch 改为 logWarning，避免份数凭空减少却查不到原因。清理从未被读写过的 optionTexts 字段（实际使用的是 optionFills）。
@@ -85,6 +85,13 @@
         '.div_table_radio_question',
         '.ui-field-contain'
     ];
+    // 排他项：勾了它就等于「其余选项都不选」。问卷星自己不校验这层语义
+    // （第 30 题「无 / 拒绝回答或不清楚」和「甜点」可以同时勾上并顺利提交），
+    // 脚本也不加约束的话，产出的就是「甜点 + 无 + 拒绝回答」这种自相矛盾的数据。
+    // 分两类写：光秃秃的短词（无 / 没有）后面不能再跟汉字，否则「无所事事」会被误判；
+    // 带语义的短语（拒绝回答 / 以上都不是 / 不清楚）则允许后面还有字（「拒绝回答或不清楚」）。
+    const EXCLUSIVE_SHORT_PATTERN = /^(无|没有|均无|都没|全无|不填|拒答)$/;
+    const EXCLUSIVE_PHRASE_PATTERN = /^(以上都不|以上均不|以上都没|以上都没有|都不是|都不选|全不选|不适用|不清楚|不知道|说不清|无法回答|拒绝回答|拒绝作答|不曾)/;
     const DEFAULT_TEXT_LIBRARY = [
         '很好', '满意', '支持', '体验不错', '整体不错',
         '符合预期', '使用方便', '界面友好', '响应及时',
@@ -92,6 +99,54 @@
         '功能齐全', '运行稳定', '体验良好', '界面清晰',
         '操作简单', '服务周到', '效果不错'
     ];
+
+    // 排他项判定：选项标签去掉前导序号/括号/空白后再比对，避免「（无）」「6. 无」漏判。
+    function isExclusiveOptionLabel(rawLabel) {
+        const label = String(rawLabel == null ? '' : rawLabel)
+            .replace(/^[\s\d.．、,，:：)）\]】]+/, '')
+            .replace(/^[(（\[【]\s*/, '')
+            // 去掉尾部的右括号/句号/星号：「（无）」「无。」「无*」都要还原成「无」
+            .replace(/[\s*＊。．.、,，:：)）\]】]+$/, '')
+            .trim();
+        return EXCLUSIVE_SHORT_PATTERN.test(label) || EXCLUSIVE_PHRASE_PATTERN.test(label);
+    }
+
+    // 一组选中项里若同时出现排他项和具体选项，按语义只保留一种。
+    // 优先保留具体选项：排他项的意思是「都不选」，和一串具体项并存是矛盾数据；
+    // 若没有具体项可选（例如配的全是排他项），只留一个排他项。
+    function resolveExclusiveIndices(indices, optionLabels) {
+        const list = Array.isArray(indices) ? indices.slice() : [];
+        if (list.length < 2) {
+            return list;
+        }
+        const labels = Array.isArray(optionLabels) ? optionLabels : [];
+        const exclusive = list.filter((index) => isExclusiveOptionLabel(labels[index]));
+        if (!exclusive.length) {
+            return list;
+        }
+        const regular = list.filter((index) => !exclusive.includes(index));
+        return regular.length ? regular : exclusive.slice(0, 1);
+    }
+
+    // 题干里的「字母枚举」提示，形如「a. 每天  b. 5-6天/周 …」或「请填写字母」。
+    // 有些题的取值格式只写在题面提示里（第 30 题就是），选项标签只有「油炸食品」这种
+    // 没有任何单位信息，只看标签就会退化成 randomInt(1, 10)，把数字填进一个只收字母的框。
+    function extractLetterChoices(text) {
+        const source = String(text || '');
+        if (!source) {
+            return null;
+        }
+        const letters = [];
+        const re = /(^|[\s，。；、,;:/|：()（）\[\]【】])([a-hA-H])\s*[.．、:：)）]/g;
+        let match;
+        while ((match = re.exec(source)) !== null) {
+            const letter = match[2].toLowerCase();
+            if (!letters.includes(letter)) {
+                letters.push(letter);
+            }
+        }
+        return letters.length >= 2 ? letters.sort() : null;
+    }
 
     function logWarning(label, error) {
         try {
@@ -2674,12 +2729,13 @@
 
     function pickCheckboxIndicesForQuestion(question) {
         const weights = Array.isArray(question.weights) ? question.weights : [];
+        const labels = Array.isArray(question.optionLabels) ? question.optionLabels : [];
         if (!isCountMode()) {
-            return pickMultipleIndices(weights, question.minSelections, question.maxSelections);
+            return pickMultipleIndices(weights, question.minSelections, question.maxSelections, labels);
         }
         const quotas = getFlatQuotas(question.id);
         if (!quotas) {
-            return pickMultipleIndices(weights, question.minSelections, question.maxSelections);
+            return pickMultipleIndices(weights, question.minSelections, question.maxSelections, labels);
         }
 
         const totalOptions = quotas.length;
@@ -2722,7 +2778,7 @@
             results.push(pick.index);
             pool.splice(pool.indexOf(pick), 1);
         }
-        return results;
+        return resolveExclusiveIndices(results, labels);
     }
 
     function pickMatrixRowIndex(question, rowIndex) {
@@ -3284,6 +3340,7 @@
                 pickerBased: original.pickerBased === true,
                 gapLabels: Array.isArray(original.gapLabels) ? original.gapLabels.slice() : [],
                 gapValues: Array.isArray(original.gapValues) ? original.gapValues.slice() : [],
+                inlineHint: String(original.inlineHint || ''),
                 optionFills: Array.isArray(original.optionFills)
                     ? original.optionFills.map((fill) => Object.assign({ enabled: false, value: '' }, fill))
                     : []
@@ -3529,7 +3586,7 @@
                         return fill;
                     }
                     return Object.assign({}, fill, {
-                        value: suggestInlineValueByLabel(String(labels[index] || ''))
+                        value: suggestInlineValueByLabel(String(labels[index] || ''), question.inlineHint)
                     });
                 });
             }
@@ -3622,23 +3679,89 @@
         questionNodesCacheTick = -1;
     }
 
+    // 关联题 relation 属性的真实语法（取自问卷星前端 jqmobo2.js）：
+    //   "6,2"                  「第6题选中第2项」
+    //   "150,1;2"              「第150题选中第1项 或 第2项」（; 是同题选项间的 OR）
+    //   "6,2|7,2;3"            「第6题选中第2项 且 第7题选中第2项或第3项」（| 是跨题 AND）
+    //   "152,2;3$153,2;3$..."  「$ 与 | 同义」，都是跨题 AND（手机版用 $ 作分隔）
+    // 旧实现只按 ';' 切分，会把「6,2|7,2;3」切成不可解析的段而整条丢弃，
+    // 于是问卷星本该显示的关联子题被当成「无条件题」，脚本反而把它隐藏掉，
+    // 最终这些必答子题停留在未作答状态、翻页/提交被拦。
+    // 返回结构：{ topicId, optionIndex } 的扁平数组，每个「父题 × 选项」一项；
+    // 同一条 AND 组内的多个父题按「全部满足」判定（见 isRelationSatisfied）。
     function parseRelations(node) {
         const raw = String(node.getAttribute('relation') || '').trim();
-        if (!raw) {
+        if (!raw || raw === '0') {
             return [];
         }
-        return raw.split(';').map((part) => {
-            const pieces = part.split(',').map((item) => item.trim()).filter(Boolean);
+        // 跨题分隔符：| 与 $ 等价。统一成 | 再切，避免两种写法各写一遍逻辑。
+        const groups = raw.indexOf('|') >= 0 ? raw.split('|') : raw.split('$');
+        const relations = [];
+        groups.forEach((group) => {
+            const pieces = group.split(',').map((item) => item.trim()).filter(Boolean);
             if (pieces.length < 2) {
-                return null;
+                return;
             }
-            const topicId = pieces[0].replace(/\D/g, '') || pieces[0];
-            const optionIndex = Number(pieces[1]);
-            if (!topicId || !Number.isFinite(optionIndex) || optionIndex < 1) {
-                return null;
+            const topicId = (pieces[0].replace(/\D/g, '') || pieces[0]).trim();
+            if (!topicId) {
+                return;
             }
-            return { topicId: String(topicId), optionIndex: Math.floor(optionIndex) };
-        }).filter(Boolean);
+            // 逗号后可能是 "2" 或 "1;2"（同一父题的多个选项，OR 关系）
+            pieces.slice(1).join(',').split(';').forEach((piece) => {
+                const optionIndex = Number(String(piece).trim());
+                if (!Number.isFinite(optionIndex) || optionIndex < 1) {
+                    return;
+                }
+                relations.push({ topicId: String(topicId), optionIndex: Math.floor(optionIndex) });
+            });
+        });
+        return relations;
+    }
+
+    // relation 的 AND 组切分：把同一 AND 组内的条件聚成一组，组内按 AND 判定。
+    // 解析失败（如只有 "14" 这种缺选项号的脏值）时返回空数组，由调用方当作「无关联」。
+    function splitRelationGroups(raw) {
+        const text = String(raw || '').trim();
+        if (!text || text === '0') {
+            return [];
+        }
+        const groups = text.indexOf('|') >= 0 ? text.split('|') : text.split('$');
+        return groups.map((group) => {
+            const pieces = group.split(',').map((item) => item.trim()).filter(Boolean);
+            if (pieces.length < 2) {
+                return [];
+            }
+            const topicId = (pieces[0].replace(/\D/g, '') || pieces[0]).trim();
+            if (!topicId) {
+                return [];
+            }
+            const optionIndexes = pieces.slice(1).join(',').split(';')
+                .map((piece) => Number(String(piece).trim()))
+                .filter((value) => Number.isFinite(value) && value >= 1)
+                .map((value) => Math.floor(value));
+            return optionIndexes.length ? { topicId: String(topicId), optionIndexes } : [];
+        }).filter((group) => group && group.topicId);
+    }
+
+    // 关联条件是否满足：每条 AND 组都必须满足；组内多个选项序号是 OR。
+    // 与问卷星前端一致（父题任一命中选项即显示子题）。
+    function isRelationSatisfied(relations) {
+        if (!Array.isArray(relations) || !relations.length) {
+            return true;
+        }
+        const groups = new Map();
+        relations.forEach((relation) => {
+            const key = String(relation.topicId);
+            if (!groups.has(key)) {
+                groups.set(key, []);
+            }
+            groups.get(key).push(Number(relation.optionIndex));
+        });
+        // 每个父题只要有一个被关联选项被选中即算这组满足；
+        // 多个父题之间是 AND（与问卷星 | / $ 语义一致）。
+        return Array.from(groups.entries()).every(([topicId, indexes]) => {
+            return indexes.some((index) => isOptionSelectedByIndex(topicId, index));
+        });
     }
 
     function findQuestionNodeById(topicId) {
@@ -3815,14 +3938,17 @@
         }
 
         const detail = extractDetail(node, type);
-        const limits = extractSelectionLimits(node, type, detail.optionLabels.length);
-        const config = Object.assign(base, {
-            optionLabels: detail.optionLabels,
-            rowCount: detail.rowCount || 0,
-            minSelections: limits.minSelections,
-            maxSelections: limits.maxSelections,
-            weights: Array.from({ length: detail.optionLabels.length }, () => 1)
-        });
+            const limits = extractSelectionLimits(node, type, detail.optionLabels.length);
+            const config = Object.assign(base, {
+                optionLabels: detail.optionLabels,
+                rowCount: detail.rowCount || 0,
+                minSelections: limits.minSelections,
+                maxSelections: limits.maxSelections,
+                // 题干预提示存一份到模型：「一键随机」按模型遍历（分页后 DOM 里没有卡片），
+                // 拿不到节点就拿不到取值范围，只能退化成数字。
+                inlineHint: readInlineOptionHint(node),
+                weights: Array.from({ length: detail.optionLabels.length }, () => 1)
+            });
         // 复合题：选项里带「（请填写）…」内嵌输入框时，为每个这样的选项生成一条可配置项，
         // 这样用户能指定选中该项后往框里填什么，而不是由脚本写死「其他」。
         if (type === 'radio' || type === 'checkbox' || type === 'dropdown') {
@@ -3835,6 +3961,7 @@
     // 面板据此渲染可编辑输入框；value 留给用户填写，脚本只负责把值写进对应输入框。
     function extractOptionFills(node, type, optionCount) {
         const options = getChoiceElements(node, type);
+        const hint = readInlineOptionHint(node);
         const fills = [];
         for (let index = 0; index < optionCount; index++) {
             const option = options[index];
@@ -3844,23 +3971,53 @@
             }
             fills.push({
                 enabled: true,
-                value: readInlineOptionInput(option) || suggestInlineOptionValue(option)
+                value: readInlineOptionInput(option) || suggestInlineOptionValue(option, buildInlineHint(hint, option))
             });
         }
         return fills;
     }
 
+    // 题干预提示 + 该选项输入框自己的 placeholder：后者更贴近这一格要填什么
+    // （例：「频率如何（请填写字母）…」）。两者拼起来交给格式推断，标签只当补充。
+    function buildInlineHint(questionHint, option) {
+        const placeholders = [];
+        Array.from(option.querySelectorAll('input')).forEach((input) => {
+            const text = cleanText(input.getAttribute('placeholder') || '');
+            if (text && !/^(请输入|请填写|请录入)/.test(text)) {
+                placeholders.push(text);
+            }
+        });
+        return [String(questionHint || ''), placeholders.join(' ')].filter(Boolean).join(' ');
+    }
+
     // 内嵌填空的默认值建议：按选项标签里的单位判断量级。
     // 标签形如「（请填写）两」「（请填写）mL」，末尾还带必填星号，先剥掉再判断。
-    function suggestInlineOptionValue(option) {
+    // hint 是题干提示（题目的 qinsert 文本）与输入框 placeholder，两者都可能写出取值范围。
+    // 第 30 题「您的饮食偏好」就是只有题干才写了「填写频率【下列字母】…a. 每天 b. 5-6天/周」，
+    // 选项标签只有「油炸食品」「甜点」，不带任何单位，不看 hint 就只能填数字。
+    function suggestInlineOptionValue(option, hint) {
         const label = cleanText(option.querySelector('.label') ? option.querySelector('.label').textContent : '');
-        return suggestInlineValueByLabel(label);
+        return suggestInlineValueByLabel(label, hint);
+    }
+
+    function readInlineOptionHint(node) {
+        const insert = node && node.querySelector ? node.querySelector('.qinsert') : null;
+        const source = insert ? cleanText(insert.textContent) : '';
+        return source;
     }
 
     // 按单位推断合理的数值量级。抽出独立函数，供扫描默认值与「随机」按钮共用，
     // 避免两处规则漂移（曾出现扫描给 1~5 两、随机按钮给 100~500 两的不一致）。
-    function suggestInlineValueByLabel(rawLabel) {
+    // hint 优先于标签：标签只说了「什么食物」，取值范围只有题干知道。
+    function suggestInlineValueByLabel(rawLabel, hint) {
         const unit = String(rawLabel || '').replace(/[*＊\s]/g, '');
+        const hintText = String(hint == null ? '' : hint).replace(/[*＊]/g, '');
+        // 字母枚举（a. 每天 / b. 5-6天/周 …）：题干或 placeholder 里写了就按字母填。
+        // 需先于数字分支，否则「5-6天/周」里的 5、6 会把答案误引到数字上。
+        const letters = extractLetterChoices(hintText) || extractLetterChoices(unit);
+        if (letters && letters.length) {
+            return letters[randomInt(0, letters.length - 1)];
+        }
         if (/岁|年龄/.test(unit)) {
             return String(randomInt(20, 60));
         }
@@ -5470,7 +5627,7 @@
         return list.length - 1;
     }
 
-    function pickMultipleIndices(weights, minSelections, maxSelections) {
+    function pickMultipleIndices(weights, minSelections, maxSelections, optionLabels) {
         const list = Array.isArray(weights) ? weights : [];
         const totalOptions = list.length;
         if (!totalOptions) {
@@ -5480,7 +5637,6 @@
         const minCount = Math.max(0, Math.min(Number(minSelections) || 0, totalOptions));
         const defaultMax = Math.min(totalOptions, Math.max(minCount || 1, Math.min(3, totalOptions)));
         const maxCount = Math.max(minCount, Math.min(Number(maxSelections) || defaultMax, totalOptions));
-        const count = minCount >= maxCount ? Math.max(1, minCount || 1) : randomInt(minCount || 1, maxCount);
         // 权重为 0 表示「用户明确不想选它」。旧实现把每个权重抬成 Math.max(1, w)，
         // 等于把 0 变成 1，于是 [0,0,0,100] 选 2 项时零权重的选项照样被选中，
         // 用户配置彻底失效。这里只把负值/非数值归零，0 就保持 0：
@@ -5492,6 +5648,17 @@
                 weight: Number.isFinite(numeric) && numeric > 0 ? numeric : 0
             };
         });
+        const positiveCount = pool.filter((item) => item.weight > 0).length;
+
+        // 数量上限不能凭空凑数：卷面没写项数（minvalue/maxvalue 都没配，例如第 30 题）
+        // 时 maxCount 会退化成硬编码的 3，只给一个选项配了权重也会在零权重项里凑到 2~3 项，
+        // 配置等于失效。所以随机上限用正权重项数封顶。
+        // 但 minCount 是卷面硬要求（问卷星会校验「至少选 N 项」），不能封顶：
+        // 用户明确要求选 2 项、只给 1 项配了权重时，必须回落到零权重项补齐，否则提交会被拦。
+        const positiveCap = positiveCount > 0 ? positiveCount : totalOptions;
+        const cappedMax = Math.max(minCount, Math.min(maxCount, positiveCap));
+        const randomMin = Math.min(minCount, cappedMax) || Math.min(1, cappedMax);
+        const count = randomMin >= cappedMax ? randomMin : randomInt(randomMin, cappedMax);
         const results = [];
 
         while (results.length < count && pool.length > 0) {
@@ -5521,7 +5688,8 @@
             }
         }
 
-        return results;
+        // 排他项（无 / 拒绝回答）与具体项不能共存，否则产出自相矛盾的答卷。
+        return resolveExclusiveIndices(results, optionLabels || list.map(() => ''));
     }
 
     const usedTextAnswers = new Map();

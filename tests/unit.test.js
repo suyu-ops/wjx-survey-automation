@@ -70,6 +70,8 @@ eval(pullConst('PLACEHOLDER_OPTION_PATTERN').replace('const PLACEHOLDER_OPTION_P
 eval(pullConst('TYPE_LABELS').replace('const TYPE_LABELS', 'globalThis.TYPE_LABELS'));
 eval(pullConst('TEXT_REQUIREMENT_LABELS').replace('const TEXT_REQUIREMENT_LABELS', 'globalThis.TEXT_REQUIREMENT_LABELS'));
 eval(pullConst('TEXT_REQUIREMENT_TAGS').replace('const TEXT_REQUIREMENT_TAGS', 'globalThis.TEXT_REQUIREMENT_TAGS'));
+eval(pullConst('EXCLUSIVE_SHORT_PATTERN').replace('const EXCLUSIVE_SHORT_PATTERN', 'globalThis.EXCLUSIVE_SHORT_PATTERN'));
+eval(pullConst('EXCLUSIVE_PHRASE_PATTERN').replace('const EXCLUSIVE_PHRASE_PATTERN', 'globalThis.EXCLUSIVE_PHRASE_PATTERN'));
 
 load('cleanText', 'clampScore', 'escapeHtml', 'trimOptionPrefix', 'dedupeTexts',
   'computeIdCardChecksum', 'isValidIdCard', 'isContentAllowedForRequirement',
@@ -77,7 +79,9 @@ load('cleanText', 'clampScore', 'escapeHtml', 'trimOptionPrefix', 'dedupeTexts',
   'pickWeightedIndex', 'pickMultipleIndices', 'distributeRatiosToTotal',
   'distributeCountsEvenly', 'fisherYatesShuffle', 'parseRelations',
   'normalizeDistributionMode', 'getQuestionTypeLabel', 'formatRequirementHint',
-  'readNumericBound', 'getMatrixRowIndexBase', 'getMatrixQuotaRowIndex');
+  'readNumericBound', 'getMatrixRowIndexBase', 'getMatrixQuotaRowIndex',
+  'isExclusiveOptionLabel', 'resolveExclusiveIndices', 'extractLetterChoices',
+  'suggestInlineValueByLabel');
 
 // 需要别名的
 globalThis.isElementVisible = () => true;
@@ -185,10 +189,19 @@ console.log('\n===== 7. 占比分配 =====');
   eq(distributeCountsEvenly(0, 10), [], 'distributeCountsEvenly 0 项');
 }
 
-console.log('\n===== 8. 关联题解析 =====');
+console.log('\n===== 8. 关联题解析（问卷星真实语法） =====');
+// 语法来源：jqmobo2.js —— | 与 $ 是跨题 AND，; 是同一父题内的选项 OR。
 eq(parseRelations({ getAttribute: () => '14,1' }), [{ topicId: '14', optionIndex: 1 }], 'parseRelations 单条');
-eq(parseRelations({ getAttribute: () => '14,1;15,2' }),
-  [{ topicId: '14', optionIndex: 1 }, { topicId: '15', optionIndex: 2 }], 'parseRelations 多条');
+eq(parseRelations({ getAttribute: () => '14,1;3' }),
+  [{ topicId: '14', optionIndex: 1 }, { topicId: '14', optionIndex: 3 }], 'parseRelations 分号=同题多选项');
+eq(parseRelations({ getAttribute: () => '6,2|7,2;3' }),
+  [{ topicId: '6', optionIndex: 2 }, { topicId: '7', optionIndex: 2 }, { topicId: '7', optionIndex: 3 }],
+  'parseRelations 竖线=跨题 AND（旧实现整条丢弃）');
+eq(parseRelations({ getAttribute: () => '152,2;3$153,2;3' }),
+  [{ topicId: '152', optionIndex: 2 }, { topicId: '152', optionIndex: 3 },
+   { topicId: '153', optionIndex: 2 }, { topicId: '153', optionIndex: 3 }],
+  'parseRelations 美元符=跨题 AND（旧实现拼成 3153）');
+eq(parseRelations({ getAttribute: () => '0' }), [], 'parseRelations 0 视为无条件');
 eq(parseRelations({ getAttribute: () => '' }), [], 'parseRelations 空');
 eq(parseRelations({ getAttribute: () => '14' }), [], 'parseRelations 缺选项号');
 eq(parseRelations({ getAttribute: () => '14,abc' }), [], 'parseRelations 非数字选项号');
@@ -273,13 +286,22 @@ console.log('\n===== 13. 多选零权重 =====');
     if (!r.includes(3)) { alwaysHasPositive = false; break; }
   }
   ok(alwaysHasPositive, '选 2 项时正权重项始终在内');
-  // 只有一项正权重但要求选 2 项：必须回落到零权重项补齐，且不重复
+  // 明确要求选 2 项但只有一项正权重：用户写下的「2 项」是硬要求（卷面上有 minvalue/maxvalue），
+  // 必须回落到零权重项补齐，且不重复。这条只在 minSelections 真的写成 2 时成立。
   let fillOk = true;
   for (let i = 0; i < 200; i++) {
     const r = pickMultipleIndices([0, 0, 0, 100], 2, 2);
     if (r.length !== 2 || new Set(r).size !== 2) { fillOk = false; break; }
   }
-  ok(fillOk, '正权重不足时用零权重项补齐，数量仍精确且不重复');
+  ok(fillOk, 'minSelections 明确为 2 时用零权重项补齐，数量精确且不重复');
+  // 卷面没约束项数（minSelections=1、maxSelections=0）时不能自行凑数：
+  // 旧实现把上限退化成硬编码的 3，正权重只有「无」时就会拿零权重的「甜点」填坑。
+  let overPicked = 0;
+  for (let i = 0; i < 2000; i++) {
+    const r = pickMultipleIndices([0, 0, 0, 0, 0, 3, 0], 1, 0);
+    if (r.length !== 1 || r[0] !== 5) overPicked++;
+  }
+  eq(overPicked, 0, '无项数上限时只选唯一的正权重项，不凑数');
   // 全零权重退化为均等随机，不应崩
   let allZeroOk = true;
   for (let i = 0; i < 200; i++) {
@@ -306,6 +328,66 @@ console.log('\n===== 14. 矩阵配额行号 =====');
   // 缺 rowindex 时用 DOM 序号兜底
   eq(getMatrixQuotaRowIndex(mkRow(null), 4, 0), 4, '缺 rowindex 时回退 DOM 序号');
   eq(getMatrixRowIndexBase([]), 0, '无数据行时 base 为 0，不崩');
+}
+
+console.log('\n===== 15. 排他项互斥 =====');
+{
+  // 第 30 题的真实选项表：前 5 项是具体食物，「无」「拒绝回答或不清楚」是排他项。
+  const labels = ['油炸食品', '甜点', '吃零食（适量坚果除外）', '经常吃快餐', '喝粥', '无', '拒绝回答或不清楚'];
+  ok(isExclusiveOptionLabel('无'), '「无」识别为排他项');
+  ok(isExclusiveOptionLabel('拒绝回答或不清楚'), '「拒绝回答或不清楚」识别为排他项');
+  ok(isExclusiveOptionLabel('以上都不是'), '「以上都不是」识别为排他项');
+  ok(isExclusiveOptionLabel('不适用'), '「不适用」识别为排他项');
+  ok(isExclusiveOptionLabel('（无）'), '带括号的「（无）」也能识别');
+  ok(isExclusiveOptionLabel('6. 无'), '带序号的「6. 无」也能识别');
+  ok(!isExclusiveOptionLabel('无所事事'), '「无所事事」不能误判为排他项');
+  ok(!isExclusiveOptionLabel('油炸食品'), '具体食物不是排他项');
+  ok(!isExclusiveOptionLabel(''), '空标签不是排他项');
+
+  // 具体项 + 排他项同时命中时保留具体项（排他项的意思是「都不选」，不能和具体项共存）
+  eq(resolveExclusiveIndices([1, 5, 6], labels), [1], '甜点 + 无 + 拒绝回答 → 只留甜点');
+  eq(resolveExclusiveIndices([5, 6], labels), [5], '只有两个排他项时只留第一个');
+  eq(resolveExclusiveIndices([0, 1], labels), [0, 1], '无排他项时原样返回');
+  eq(resolveExclusiveIndices([6], labels), [6], '单项不做处理');
+
+  // 端到端：即使权重让两个排他项都被选中，结果也不能同时出现具体项
+  let contradiction = 0;
+  for (let i = 0; i < 2000; i++) {
+    const r = pickMultipleIndices([1, 1, 1, 1, 1, 3, 3], 1, 3, labels);
+    const hasRegular = r.some((idx) => !isExclusiveOptionLabel(labels[idx]));
+    const hasExclusive = r.some((idx) => isExclusiveOptionLabel(labels[idx]));
+    if (hasRegular && hasExclusive) contradiction++;
+    if (new Set(r).size !== r.length) contradiction++;
+  }
+  eq(contradiction, 0, '2000 次抽样都没有「具体项 + 排他项」共存');
+}
+
+console.log('\n===== 16. 题干字母枚举 =====');
+{
+  // 第 30 题的真题干提示：取值格式只写在这里，选项标签没有任何单位信息
+  const q30Hint = '请注意填写频率【下列字母】，不同食物的食用频率需要填入对应方框：a. 每天 b. 5-6天/周 c. 3-4天/周 d. 1-2天/周 e. 1-3天/月 f. 少于1天/月';
+  eq(extractLetterChoices(q30Hint), ['a', 'b', 'c', 'd', 'e', 'f'], '从题干抽出 a~f 字母枚举');
+  eq(extractLetterChoices('频率如何（请填写字母）a. 每天  b. 5-6天/周'), ['a', 'b'], '接受中文括号后的字母');
+  eq(extractLetterChoices('无任何枚举'), null, '没有枚举时返回 null');
+  eq(extractLetterChoices('a. 只有一个'), null, '只有一项时不算枚举');
+  eq(extractLetterChoices(''), null, '空文本返回 null');
+  // 关键回归：标签「油炸食品」里没有任何单位，只看标签会退化成数字 1~10
+  let allLetters = true;
+  for (let i = 0; i < 500; i++) {
+    const v = suggestInlineValueByLabel('油炸食品', q30Hint);
+    if (!/^[a-f]$/.test(v)) { allLetters = false; break; }
+  }
+  ok(allLetters, '第 30 题内嵌框只填 a~f 字母，不再填数字');
+  // 字母分支必须先于数字分支：「5-6天/周」里的 5、6 不能把答案引到数字上
+  let noDigit = true;
+  for (let i = 0; i < 500; i++) {
+    if (/\d/.test(suggestInlineValueByLabel('甜点', q30Hint))) { noDigit = false; break; }
+  }
+  ok(noDigit, '题干有字母枚举时不会因「5-6天/周」而退回数字');
+  // 不带提示的普通复合题仍按标签单位走，行为不变
+  ok(/^\d+$/.test(suggestInlineValueByLabel('（请填写）mL')), '无提示时 mL 仍填数字');
+  const liang = Number(suggestInlineValueByLabel('（请填写）两'));
+  ok(liang >= 1 && liang <= 5, '「两」仍在 1~5');
 }
 
 console.log(`\n===== ${pass} passed, ${fail} failed =====`);
