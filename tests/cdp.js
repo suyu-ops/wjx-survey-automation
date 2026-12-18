@@ -180,7 +180,7 @@ class Browser {
       `--remote-debugging-port=${this.port}`,
       '--no-first-run', '--no-default-browser-check', '--disable-gpu',
       '--disable-dev-shm-usage', '--mute-audio',
-      '--user-data-dir=' + require('os').tmpdir() + '/wjx-test-profile-' + Date.now(),
+      '--user-data-dir=' + require('os').tmpdir() + '/wjx-test-profile-' + process.pid + '-' + Date.now(),
       'about:blank',
     ], { stdio: 'ignore' });
     for (let i = 0; i < 100; i++) {

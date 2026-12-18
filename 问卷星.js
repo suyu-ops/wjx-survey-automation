@@ -3,7 +3,8 @@
 // @name:zh-CN   问卷星自动填写助手（增强版）
 // @name:en      WJX Auto-Fill Assistant (Enhanced)
 // @namespace    https://wjx.panel.local
-// @version      2.0.4
+// @version      2.0.6
+// @updateLog 2.0.6 - 修复审计发现的 26 类缺陷：提交中断与暂停、成功回执、会话/配额隔离、关联题语义、配置保存、配额边界及题型填写校验。新增 40 项本地定向测试。
 // @description  问卷星自动填写助手：自动批量填写并提交问卷，识别 11 类题型（单选/多选/下拉/矩阵/填空/填空组/排序/比重/地区/评分/关联题），按比例或次数配置选项，支持多页问卷、配置导入导出、风控自动暂停。纯前端，不联网、不上传、不收集任何数据。自动批量提交可能触发网站风控，请仅在获得授权的问卷中使用。
 // @updateLog 2.0.4 - 只改元信息，不动任何逻辑（断言仍为 215）：① 脚本名由「问卷星答题配置助手」改为「问卷星自动填写助手」。「答题配置助手」是站在实现视角描述内部的配置面板，而用户在脚本平台实际搜的是「问卷星 自动填写」「问卷星 批量 提交」——旧名一个都命中不了，这是唯一能被搜到的字段，等于白放着。新名保留「问卷星」「自动填写」「助手」三个高频词，仍在 16 字内不会被列表页截断。② 同步补 @name:zh-CN / @name:en，让中英文界面各显示对应名称，不再占用 @name 长度。③ @description 开头从「问卷星填写辅助工具：识别常见题型」改为「问卷星自动填写助手：自动批量填写并提交问卷，识别 11 类题型」，把搜索结果里能展示的前 30 字塞满关键词并把题型数写成具体数字——描述前段是 GreasyFork 等平台在列表页唯一会展开的文本。④ 有意不采用「公益」「最强」这类词作为名字的一部分：本脚本以自动批量提交为主要用法，挂「公益」与 README 风险提示自相矛盾；而 README 里的「最强」是有出处的（与 4.1.4 及 3 个同类实现逐项对比、并主动交代调研边界），名字里那个无条件的「最强」会把它一起拉低可信度，且是同类作者挑刺与差评的最低成本靶子。 修「导入自己导出的配置必定失败」：0.1.0 到 2.0.2 所有版本的导出功能都是好的、导入功能全都是坏的，用户手里任何一份旧配置（0.1.x 的、2.0.0 的、2.0.1 的）都导不进去，提示却统一是「配置文件解析失败，请检查 JSON 格式」，于是只能怀疑文件本身坏了。根因在 mergeConfig：它写的是 previous.weights.length === question.weights.length，而问卷星扫描出的填空组（gapfill，如「出生日期：__年__月__日」）和文本题（text）根本没有 weights 字段，normalizeImportedConfig 又照例给每道导入题补上 weights: []，两者一叠加，读 question.weights.length 时抛 TypeError: Cannot read properties of undefined (reading 'length')。真正的致命之处是 importConfigFromFile 把 JSON.parse 和 applyImportedConfig 塞进了同一个 try/catch，这个 TypeError 被吞掉后直接报成「JSON 格式错误」。本次修三处：① mergeConfig 的 weights 分支显式判 Array.isArray(question.weights)，text 分支同样对 question.content 兜底（导入的 text 题不带 content）；② applyImportedConfig 里同名逻辑一并加固；③ 解析与应用拆成两个 try——JSON 坏了就说 JSON 坏了，应用阶段出错则提示「配置读取成功但应用时出错，请反馈该文件」，并走 logWarning 把真实异常写进控制台，不再让合法文件背上「格式错误」的锅。断言 208 → 215。
 // @updateLog 2.0.2 - 只修行为正确性，不加功能：3 处「配置写对了、结果却相反」的缺陷，都在第 30 题（Qw71Alf）上复现，修完断言 186 → 208。① 未配项数上限的多选题会自行凑数：第 30 题卷面只写了 req='1'（必答），没有 minvalue/maxvalue，extractSelectionLimits 于是给出 min=1/max=0，pickMultipleIndices 把上限退化成硬编码的 3，count 在 1~3 之间随机。用户只给「无」配了权重 3，抽到 2~3 项时正权重池只剩一项，随即回落到零权重项填坑 —— 实测 20000 次里 66.8% 的答卷除了「无」还多勾了 1~2 项（甜点/油炸食品/喝粥…），面板上写的 0 等于没写。现在随机上限先用「正权重项数」封顶：正权重只有 1 项就只选 1 项。minSelections 是卷面硬要求（问卷星会校验「至少选 N 项」），不参与封顶，否则用户明确要求选 2 项时提交会被拦。② 排他项与具体项可以共存：第 30 题的「无」「拒绝回答或不清楚」语义上等于「其余都不选」，但问卷星前端不校验这层（三者能同时勾上并顺利提交），脚本之前也没有任何互斥逻辑，产出的就是「甜点 + 无 + 拒绝回答」这种自相矛盾的答卷。现在新增 isExclusiveOptionLabel/resolveExclusiveIndices，命中排他项时保留具体项、丢弃排他项，全是排他项时只留一个；判定分短词（无/没有，必须整词匹配，避免把「无所事事」误判）与短语（拒绝回答/以上都不是/不清楚，允许后接其他字）两档。③ 内嵌填空把数字填进只收字母的框：第 30 题题面写明「请注意填写频率【下列字母】…a. 每天 b. 5-6天/周 c. 3-4天/周 d. 1-2天/周 e. 1-3天/月 f. 少于1天/月」，但 suggestInlineValueByLabel 只看选项标签（「油炸食品」「甜点」这类没有任何单位信息的词）去匹配 岁/两/mL/克/度，匹配不到就落到 randomInt(1,10)——面板里那些「油炸食品=2、甜点=3」就是这么来的，数据质量上是错的。现在新增 extractLetterChoices 从题干提示与输入框 placeholder 里抽字母枚举，按 a~f 随机；字母分支必须先于数字分支，否则「5-6天/周」里的 5、6 会把答案引到数字上。题干提示一并存进模型（inlineHint），分页后按模型「一键随机」也能拿到取值范围。
@@ -51,8 +52,6 @@
     const PANEL_ID = 'wjx-commercial-panel';
     const STORAGE_PREFIX = 'WJX_CN_PANEL_';
     const REMAINING_COUNT_KEY = 'WJX_REMAINING_COUNT';
-    const TOTAL_COUNT_KEY = 'WJX_TOTAL_COUNT';
-    const SURVEY_URL_KEY = 'WJX_SURVEY_URL';
     const PANEL_COLLAPSED_KEY = 'WJX_PANEL_COLLAPSED_BEFORE_AUTOMATION';
     const QUOTA_STATE_KEY = 'WJX_COUNT_QUOTA_STATE';
     const AUTOMATION_STOPPED_KEY = 'WJX_AUTOMATION_STOPPED';
@@ -1262,6 +1261,10 @@
         }
 
         State.surveyKey = createSurveyKey();
+        // 完成页的 pathname 通常与作答页不同。仅允许本标签页中、刚刚由本任务
+        // 产生的待确认 token 把会话带到完成页，避免同域其它问卷串份。
+        const completionPage = isCompletionPage();
+        selectTaskStorage(completionPage);
 
         // 样式必须先注入，且要在「完成页分支」之前：
         // 完成页（handleCompletion）也会用进度弹窗和 toast，而它们的外观全部定义在 STYLE_TEXT 里。
@@ -1269,7 +1272,7 @@
         // 补充的那条 .wjx-progress-status，容器本身没有 position/背景，变成一个贴在文档流里的透明块。
         injectStyles();
 
-        if (isCompletionPage()) {
+        if (completionPage) {
             handleCompletion();
             return;
         }
@@ -1287,77 +1290,116 @@
     }
 
     function isCompletionPage() {
-        // 完成页判定：优先看 URL 特征，再兜底检测页面上的成功标志元素
-        if (/complete\w*\.aspx|join\/complete|\/done|result\.aspx|wjx.*\/(done|finish|thank)/i.test(location.href)) {
-            return true;
-        }
-        // 关键排除：若页面上仍存在可填写的题目节点，则一定不是完成页。
-        // 否则问卷填首页会因 title 残留（如“已完成/结束”）或 DOM 残留（.success-tip 等）
-        // 被误判为完成页，导致多份续跑时 handleCompletion 反复把 remaining 减一却不真正填写，
-        // 表现为“填了一份就不动了”。
         if (findQuestionNodes().some((node) => isNodeVisible(node))) {
             return false;
         }
-        // title 兜底去掉过于宽泛的“结束|已完成”——它们极易在填写页命中；
-        // 保留明确表示提交成功的措辞。
-        if (/感谢您的参与|提交成功|谢谢您的填写|问卷已结束/.test(document.title || '')) {
+        const markers = Array.from(document.querySelectorAll('#QEnd, .QEnd, .endtext, .div_end, .success-tip'))
+            .filter(isNodeVisible).map(node => node.textContent);
+        const status = [document.title, ...markers].join(' ');
+        if (/问卷已结束|已关闭|停止收集|提交失败|已过期/.test(status)) {
+            return false;
+        }
+        if (/感谢您的参与|提交成功|谢谢您的填写|答卷已提交/.test(status)) {
             return true;
         }
-        return !!document.querySelector('#QEnd, .QEnd, .endtext, .div_end, .success-tip');
+        return /\/(?:complete\w*\.aspx|join\/complete\w*|done|finish|thank\w*|result\.aspx)(?:\/|$)/i.test(location.pathname);
+    }
+
+    const PENDING_SUBMIT_KEY = 'WJX_PENDING_SUBMIT';
+    let automationEpoch = 0;
+    let relationVisibilityTimer = null;
+    let relationListenersBound = false;
+    const STOP_OWNER_KEY = AUTOMATION_STOPPED_KEY + '_OWNER';
+    const RUN_KEY = 'WJX_ACTIVE_RUN:';
+
+    // 以问卷为单位存储。旧键只在空闲或属于当前问卷时同步，兼容升级前的页面。
+    const taskStore = {
+        key(key, owner = State.surveyKey) { return key + ':' + owner; },
+        legacyOwner(key) {
+            try {
+                return JSON.parse(localStorage.getItem(key) || 'null')?.surveyKey;
+            } catch (error) {
+                return null;
+            }
+        },
+        read(key) {
+            const scoped = localStorage.getItem(this.key(key));
+            if (scoped !== null) return scoped;
+            return this.legacyOwner(key) === State.surveyKey ? localStorage.getItem(key) : null;
+        },
+        write(key, raw, owner = State.surveyKey) {
+            localStorage.setItem(this.key(key, owner), raw);
+            const previous = this.legacyOwner(key);
+            if (!previous || previous === owner) {
+                try { localStorage.setItem(key, raw); } catch (error) {
+                    logWarning('同步旧版存档失败', error);
+                }
+            }
+        },
+        remove(key) {
+            localStorage.removeItem(this.key(key));
+            if (this.legacyOwner(key) === State.surveyKey) localStorage.removeItem(key);
+        }
+    };
+
+    function readPendingSubmission() {
+        try {
+            const pending = JSON.parse(sessionStorage.getItem(PENDING_SUBMIT_KEY) || 'null');
+            return pending && pending.token && pending.surveyKey && Date.now() - pending.time < 120000
+                ? pending : null;
+        } catch (error) {
+            return null;
+        }
+    }
+    function selectTaskStorage(completed) {
+        const pending = readPendingSubmission();
+        if (completed && pending) State.surveyKey = pending.surveyKey;
     }
 
     function loadAutomationSession() {
         try {
-            const raw = localStorage.getItem(REMAINING_COUNT_KEY);
-            if (!raw) {
-                return null;
-            }
-            const parsed = JSON.parse(raw);
-            if (!parsed || typeof parsed !== 'object') {
-                return null;
-            }
-            // 会话键全局共享（不按问卷隔离）：完成页 pathname 与问卷页不同，
-            // 按问卷隔离会让完成页读不到问卷页写入的会话，导致续跑断链。
-            // 这里用两层校验降低跨问卷串扰：
-            //   1. 普通题目页：surveyKey 必须严格匹配。
-            //   2. 完成页：surveyKey 必然不同（pathname 变了），退而要求 session.url
-            //      与当前页同 host，至少堵住跨域名（wjx.cn / wjx.top / wjx.com）串扰。
-            if (parsed.surveyKey && State.surveyKey && parsed.surveyKey !== State.surveyKey) {
-                if (!isCompletionPage()) {
-                    return null;
-                }
-                const sessionHost = parseHostFromUrl(parsed.url);
-                if (sessionHost && sessionHost !== location.host) {
-                    return null;
-                }
-            }
+            const parsed = JSON.parse(taskStore.read(REMAINING_COUNT_KEY) || 'null');
+            if (!parsed || parsed.surveyKey !== State.surveyKey ||
+                !Number.isSafeInteger(parsed.remaining) || parsed.remaining < 0) return null;
+            if (parsed.runId && sessionStorage.getItem(RUN_KEY + State.surveyKey) !== parsed.runId) return null;
+            if (parsed.url && new URL(parsed.url, location.href).origin !== location.origin) return null;
             return parsed;
         } catch (error) {
             return null;
         }
     }
 
-    function parseHostFromUrl(url) {
+    function saveAutomationSession(session) {
         try {
-            return new URL(String(url || ''), location.href).host;
+            taskStore.write(REMAINING_COUNT_KEY, JSON.stringify(session), session.surveyKey);
+            return true;
         } catch (error) {
-            return '';
+            logWarning('保存自动化会话失败', error);
+            return false;
         }
     }
 
-    function saveAutomationSession(session) {
-        try {
-            localStorage.setItem(REMAINING_COUNT_KEY, JSON.stringify(session));
-            if (session && session.url) {
-                localStorage.setItem(SURVEY_URL_KEY, session.url);
-            }
-        } catch (error) {
-            logWarning('保存自动化会话失败', error);
-        }
+    // 导航可能在 click 回调中同步发生，必须先记录本标签页的待确认提交。
+    function recordPendingSubmission() {
+        const session = loadAutomationSession();
+        if (!session || session.paused || session.skipping || !session.remaining) return false;
+        const token = String(Date.now()) + '_' + Math.random();
+        session.pendingToken = token;
+        const pending = { token, surveyKey: State.surveyKey, time: Date.now() };
+        sessionStorage.setItem(PENDING_SUBMIT_KEY, JSON.stringify(pending));
+        if (saveAutomationSession(session)) return true;
+        sessionStorage.removeItem(PENDING_SUBMIT_KEY);
+        return false;
+    }
+
+    function clearPendingSubmission(session) {
+        if (session) delete session.pendingToken;
+        if (readPendingSubmission()?.surveyKey === State.surveyKey) sessionStorage.removeItem(PENDING_SUBMIT_KEY);
     }
 
     function scheduleNextSubmissionRedirect(session) {
-        const url = session && (session.url || localStorage.getItem(SURVEY_URL_KEY));
+        const epoch = automationEpoch;
+        const url = session?.url;
         if (!url) {
             endAutomationSession('缺失问卷地址，无法续跑下一份');
             return false;
@@ -1368,26 +1410,18 @@
             if (!isAutomationStillActive()) {
                 return;
             }
+            if (automationEpoch !== epoch) return;
             location.href = url;
         }, 2000);
         return true;
     }
 
     function handleCompletion() {
-        // 用户已停止：即使到达完成页也不要再减份数/跳转续跑
-        if (isAutomationAborted()) {
-            clearAutomationStorage();
-            return;
-        }
-        if (isAutomationPaused()) {
-            showAutomationProgress();
-            return;
-        }
+        const pending = readPendingSubmission();
+        if (!pending || pending.surveyKey !== State.surveyKey || isAutomationInterrupted() || !isCompletionPage()) return;
         const session = loadAutomationSession();
-        if (!session) {
-            return;
-        }
-        let remaining = Math.max(0, Number(session.remaining) || 0);
+        if (!session || pending.token !== session.pendingToken) return;
+        let remaining = session.remaining;
         if (session.completionHandled) {
             if (remaining > 0) {
                 hidePanelForAutomation();
@@ -1404,7 +1438,8 @@
             session.lastError = '';
             session.attemptQuotaSnapshot = null;
             session.completionHandled = true;
-            saveAutomationSession(session);
+            // 刷新同一完成页可以恢复跳转，completionHandled 保证只计一次。
+            if (!saveAutomationSession(session)) return;
 
             if (remaining > 0) {
                 ensureTotalCountForAutomation();
@@ -1436,16 +1471,30 @@
         }
         const remaining = session ? Math.max(0, Number(session.remaining) || 0) : 0;
         if (remaining > 0) {
-            if (session.completionHandled) {
+            if (session.pendingToken || session.completionHandled) {
+                // 未看到完成信号就回到作答页时，不自动重复提交。
+                if (!session.completionHandled) {
+                    restoreAttemptQuotaSnapshot(session);
+                    session.attemptQuotaSnapshot = null;
+                    session.paused = true;
+                    session.lastError = '上次提交结果未确认，请核实后决定是否继续。';
+                }
+                clearPendingSubmission(session);
                 session.completionHandled = false;
                 saveAutomationSession(session);
+                if (session.paused) {
+                    hidePanelForAutomation();
+                    showAutomationProgress();
+                    return;
+                }
             }
             ensureTotalCountForAutomation();
             ensureQuotaState();
             // 双重保险：定时器触发前再确认一次未被停止
             beginAutomationSession();
+            const epoch = automationEpoch;
             setTimeout(() => {
-                if (isAutomationInterrupted()) {
+                if (epoch !== automationEpoch || isAutomationInterrupted()) {
                     return;
                 }
                 executeAutoFillAndSubmit();
@@ -1741,6 +1790,11 @@
         });
 
         panel.querySelector('#wjx-start-automation').addEventListener('click', () => {
+            if (!panel.querySelector('#wjx-target-count').checkValidity() ||
+                !Number.isSafeInteger(panel.querySelector('#wjx-target-count').valueAsNumber)) {
+                showToast('设计份数必须是正整数。');
+                return;
+            }
             if (panel.querySelector('#wjx-start-automation').dataset.running === '1') {
                 return;
             }
@@ -1885,29 +1939,8 @@
         if (settings.preserveInputs && previousQuestions.length) {
             return false;
         }
-        if (hasConfiguredQuestions(savedConfig && savedConfig.questions, savedConfig && savedConfig.distributionMode)) {
-            return false;
-        }
-        return true;
-    }
-
-    function hasConfiguredQuestions(list, distributionMode) {
-        if (!Array.isArray(list) || !list.length) {
-            return false;
-        }
-        const countMode = isCountModeFromConfig({ distributionMode });
-        return list.some((question) => {
-            if (question.type === 'text') {
-                return Array.isArray(question.content) && question.content.length > 0;
-            }
-            if (question.type === 'slide') {
-                return clampScore(question.minScore, 1) !== 1 || clampScore(question.maxScore, 100) !== 100;
-            }
-            if (countMode) {
-                return Array.isArray(question.weights) && question.weights.some((weight) => Number(weight) > 0);
-            }
-            return Array.isArray(question.weights) && question.weights.some((weight) => Number(weight) > 1);
-        });
+        // 已保存的均等权重、零权重和留空配置都是显式选择。
+        return !savedConfig?.questions?.some?.(q => q && findMatchingQuestion(scannedQuestions, q));
     }
 
     function mergeConfig(savedConfig, previousQuestions, previousTargetCount, scannedQuestions) {
@@ -1992,9 +2025,7 @@
                 return scanned;
             }
             const value = String(previous.value == null ? '' : previous.value).trim();
-            if (!value) {
-                return scanned;
-            }
+            if (previous.value == null) return scanned;
             return { enabled: scanned.enabled, value };
         });
     }
@@ -2003,7 +2034,7 @@
         if (!Array.isArray(list)) {
             return null;
         }
-        return list.find((item) => String(item.id) === String(question.id) && item.type === question.type) || null;
+        return list.find((item) => item && String(item.id) === String(question.id) && item.type === question.type) || null;
     }
 
     function loadConfig() {
@@ -2134,7 +2165,7 @@
             type: question.type,
             enabled: question.enabled !== false,
             weights: Array.isArray(question.weights)
-                ? question.weights.slice(0, 100).map((value) => Math.max(0, Number.isFinite(Number(value)) ? Number(value) : 0))
+                ? question.weights.map((value) => Math.max(0, Number.isFinite(Number(value)) ? Number(value) : 0))
                 : [],
             content: Array.isArray(question.content)
                 ? question.content.slice(0, 500).map((value) => String(value).trim()).filter(Boolean)
@@ -2146,7 +2177,7 @@
                 ? question.textRequirement
                 : 'text',
             optionFills: Array.isArray(question.optionFills)
-                ? question.optionFills.slice(0, 100).map((fill) => ({
+                ? question.optionFills.map((fill) => ({
                     enabled: !!(fill && fill.enabled),
                     value: String(fill && fill.value != null ? fill.value : '').trim().slice(0, 200)
                 }))
@@ -2206,6 +2237,10 @@
     }
 
     function applyImportedConfig(raw) {
+        if (raw?.targetCount != null && (!Number.isSafeInteger(Number(raw.targetCount)) || Number(raw.targetCount) < 1)) {
+            showToast('导入失败，设计份数必须是正整数。');
+            return;
+        }
         const imported = normalizeImportedConfig(raw);
         if (!imported) {
             showToast('配置文件格式无效，需包含 questions 数组。');
@@ -2218,13 +2253,20 @@
             return;
         }
 
-        State.config = mergeConfig(imported, [], imported.targetCount, scannedQuestions);
+        const matched = imported.questions.filter((question) => findMatchingQuestion(scannedQuestions, question)).length;
+        if (!matched) {
+            showToast('导入配置与当前问卷没有匹配题目，未修改现有配置。');
+            return;
+        }
+
+        const current = collectCurrentQuestionsFromDom();
+        const preserved = current.filter(q => !findMatchingQuestion(imported.questions, q));
+        State.config = mergeConfig(imported, preserved, imported.targetCount, scannedQuestions);
         State.config.distributionMode = imported.distributionMode;
         State.config.speedProfile = imported.speedProfile;
-        saveConfig();
+        const saved = saveConfig();
         renderStats();
         renderQuestionList();
-        updateCountModeHints();
 
         const targetInput = document.getElementById('wjx-target-count');
         if (targetInput) {
@@ -2236,9 +2278,13 @@
             speedInput.value = State.config.speedProfile;
         }
         updateDistributionModeUI();
+        updateCountModeHints();
         updateAllRelationVisibility();
+        if (!saved) {
+            showToast('已应用导入配置，但本地保存失败。请导出备份。');
+            return;
+        }
 
-        const matched = imported.questions.filter((question) => findMatchingQuestion(scannedQuestions, question)).length;
         const unmatched = imported.questions.length - matched;
         showToast(`已导入配置：匹配 ${matched} 道，未匹配 ${unmatched} 道。`, { duration: 4200 });
         if (unmatched > 0) {
@@ -2248,10 +2294,6 @@
 
     function normalizeDistributionMode(mode) {
         return mode === 'count' ? 'count' : 'ratio';
-    }
-
-    function isCountModeFromConfig(config) {
-        return normalizeDistributionMode(config && config.distributionMode) === 'count';
     }
 
     function isCountMode() {
@@ -2321,13 +2363,19 @@
     }
 
     function buildRandomWeightValues(optionCount, question) {
-        if (isCountMode()) {
+        if (isCountMode() && question?.type !== 'proportion') {
             const targetQuestion = question || { relations: [] };
             let total = getExpectedCountTotalForQuestion(targetQuestion);
             // 多选题每份可选多项，总次数需要乘以最少选择数，否则校验必不通过
             if (targetQuestion.type === 'checkbox') {
                 const minSel = Math.max(1, Number(targetQuestion.minSelections) || 1);
                 total *= minSel;
+                if (minSel > 1 && targetQuestion.optionLabels) {
+                    const regular = targetQuestion.optionLabels.map(label => !isExclusiveOptionLabel(label));
+                    const values = distributeCountsEvenly(regular.filter(Boolean).length, total);
+                    let index = 0;
+                    return regular.map(allowed => allowed ? values[index++] : 0);
+                }
             }
             return distributeCountsEvenly(optionCount, total);
         }
@@ -2339,40 +2387,29 @@
         return distributeRatiosToTotal(optionCount, 100);
     }
 
-    // 比例模式：生成一组总和恒为 total（默认 100）的随机正整数份额，
-    // 例如 4 选项 → 28/19/37/16（约等于 0.28/0.19/0.37/0.16）。
-    // 每个选项都给一个非零权重，再按比例缩放到 total 并把取整误差补到最大项，保证和=total。
-    // 注意 total 可能小于选项数（如占比题 total=3 但有 5 行）：此时无法让每项都≥1，
-    // 必须允许出现 0，否则合计会超出 total 导致页面校验「各项之和必须等于 total」失败。
+    // 最大余数法只依赖行数，避免差额过大时逐单位修正阻塞主线程。
+    function allocateShares(weights, total) {
+        if (!Number.isSafeInteger(total) || total < 0 || !weights.length) return [];
+        const numeric = weights.map(Number);
+        if (numeric.some(value => !Number.isFinite(value) || value < 0)) return [];
+        const largest = numeric.reduce((max, value) => Math.max(max, value), 0);
+        const scaled = numeric.map(value => largest ? value / largest : 1);
+        const sum = scaled.reduce((acc, value) => acc + value, 0);
+        const shares = scaled.map(value => value / sum * total);
+        const values = shares.map(Math.floor);
+        const remainder = total - values.reduce((acc, value) => acc + value, 0);
+        if (remainder < 0 || remainder > values.length) return [];
+        const order = shares.map((share, index) => ({ index, fraction: share - values[index] }))
+            .sort((a, b) => b.fraction - a.fraction);
+        for (let i = 0; i < remainder; i++) values[order[i].index] += 1;
+        return values;
+    }
+
     function distributeRatiosToTotal(optionCount, total) {
         const count = Math.max(1, optionCount || 1);
-        // 下限不再抬到 count：target 小于 count 时按实际 total 分配，允许 0
         const target = Math.max(0, Math.round(Number(total) || 0));
-        if (target <= 0) {
-            return Array.from({ length: count }, () => 0);
-        }
         const raw = Array.from({ length: count }, () => Math.random() + 0.05);
-        const sum = raw.reduce((acc, value) => acc + value, 0);
-        // 下限从 1 改为 0：target < count 时必须允许 0 份额
-        const scaled = raw.map((value) => Math.max(0, Math.round((value / sum) * target)));
-        let diff = scaled.reduce((acc, value) => acc + value, 0) - target;
-        while (diff !== 0) {
-            // 找当前最大/最小项把误差补回去，维持相对比例
-            let extremumIndex = 0;
-            for (let i = 1; i < scaled.length; i++) {
-                if (diff > 0 ? scaled[i] > scaled[extremumIndex] : scaled[i] < scaled[extremumIndex]) {
-                    extremumIndex = i;
-                }
-            }
-            const step = diff > 0 ? -1 : 1;
-            if (scaled[extremumIndex] + step < 0) {
-                // 不允许扣成负数；找不到可调整项时停止（理论上不会发生）
-                break;
-            }
-            scaled[extremumIndex] += step;
-            diff += step;
-        }
-        return scaled;
+        return allocateShares(raw, target);
     }
 
     function findConfigQuestionByTopicId(topicId) {
@@ -2421,13 +2458,12 @@
         if (!Array.isArray(question.relations) || !question.relations.length) {
             return total;
         }
-        // 关联子题的可见份数 = 各关联父题选项次数之和（父题按 OR 逻辑任一满足即显示）。
-        // 之前用 Math.min 会在父题某选项配额耗尽时让子题提前结束，语义错误。
+        // 多个父题的边际次数无法决定实际重叠量，按独立事件估算交集或并集。
         const groups = new Map();
         question.relations.forEach((relation) => {
             const count = getRelationOptionCount(relation);
             if (count !== null) {
-                const key = String(relation.topicId);
+                const key = relation.andGroup ?? String(relation.topicId);
                 groups.set(key, (groups.get(key) || 0) + Math.max(0, count));
             }
         });
@@ -2438,8 +2474,9 @@
         if (groupCounts.length === 1) {
             return Math.min(total, groupCounts[0]);
         }
-        // 不同父题之间是 OR 关系，无法仅凭边际次数精确知道重叠量；
-        // 用独立事件的并集估计避免把多个条件简单相加到满额。
+        if (question.relations.some(relation => relation.andGroup != null)) {
+            return Math.round(groupCounts.reduce((product, count) => product * (count / total), total));
+        }
         const notVisible = groupCounts.reduce((product, count) => {
             return product * (1 - Math.min(1, count / Math.max(1, total)));
         }, 1);
@@ -2570,6 +2607,15 @@
                     Math.min(normalizedWeights.length, Number(question.maxSelections) || normalizedWeights.length)
                 );
                 const minSelections = Math.min(normalizedWeights.length, Number(question.minSelections) || 0);
+                const exclusiveCount = normalizedWeights.reduce((count, weight, index) =>
+                    count + (isExclusiveOptionLabel(question.optionLabels[index]) ? weight : 0), 0);
+                const regularAnswers = expected - exclusiveCount;
+                if (exclusiveCount > 0 && (minSelections > 1 || regularAnswers < 0 ||
+                    sum - exclusiveCount > regularAnswers * maxSelections ||
+                    normalizedWeights.some((value, index) => !isExclusiveOptionLabel(question.optionLabels[index]) && value > regularAnswers))) {
+                    issues.push('Q' + question.order + ' 排他选项与最少选择数或其他选项次数冲突');
+                    return;
+                }
                 const minTotal = expected * minSelections;
                 const maxTotal = expected * maxSelections;
                 const overMax = normalizedWeights.some((value) => value > expected);
@@ -2599,7 +2645,7 @@
 
     function loadQuotaState() {
         try {
-            const raw = localStorage.getItem(QUOTA_STATE_KEY);
+            const raw = taskStore.read(QUOTA_STATE_KEY);
             return raw ? JSON.parse(raw) : null;
         } catch (error) {
             return null;
@@ -2608,14 +2654,14 @@
 
     function saveQuotaState(state) {
         try {
-            localStorage.setItem(QUOTA_STATE_KEY, JSON.stringify(state));
+            taskStore.write(QUOTA_STATE_KEY, JSON.stringify(state), state.surveyKey);
         } catch (error) {
             logWarning('保存配额状态失败', error);
         }
     }
 
     function clearQuotaState() {
-        localStorage.removeItem(QUOTA_STATE_KEY);
+        taskStore.remove(QUOTA_STATE_KEY);
     }
 
     function buildQuotaEntry(question) {
@@ -2660,8 +2706,16 @@
         let changed = false;
         State.config.questions.forEach((question) => {
             const key = String(question.id);
-            if (!supportsCountDistribution(question.type) || existing.quotas[key]) {
-                return;
+            if (!supportsCountDistribution(question.type)) return;
+            const entry = existing.quotas[key];
+            const size = question.weights?.length || 0;
+            const matches = question.type === 'matrix'
+                ? entry?.type === 'matrix' && entry.rows?.length === Math.max(1, question.rowCount) &&
+                    entry.rows.every(row => row.length === size)
+                : entry?.type === 'flat' && entry.values?.length === size;
+            if (matches) return;
+            if (entry && isAutomationActive()) {
+                throw new Error('题目结构已变更，原配额无法继续使用，请停止任务并核对配置。');
             }
             existing.quotas[key] = buildQuotaEntry(question);
             changed = true;
@@ -2766,7 +2820,7 @@
         }
 
         const totalOptions = quotas.length;
-        const available = quotas
+        let available = quotas
             .map((quota, index) => ({ index, quota: Math.max(0, Number(quota) || 0) }))
             .filter((item) => item.quota > 0);
         if (!available.length) {
@@ -2778,7 +2832,18 @@
         const minCount = Math.max(0, Math.min(Number(question.minSelections) || 0, totalOptions));
         const defaultMax = Math.min(totalOptions, Math.max(minCount || 1, totalOptions));
         const maxCount = Math.max(minCount, Math.min(Number(question.maxSelections) || defaultMax, totalOptions));
-        const remainingAnswers = Math.max(1, Number((loadAutomationSession() || {}).remaining) || getCurrentTargetCount());
+        let remainingAnswers = Math.max(1, Number(loadAutomationSession()?.remaining) || getCurrentTargetCount());
+        const exclusive = available.filter(item => isExclusiveOptionLabel(labels[item.index]));
+        if (exclusive.length) {
+            if (minCount > 1) return [];
+            const reserved = exclusive.reduce((sum, item) => sum + item.quota, 0);
+            if (reserved >= remainingAnswers || available.length === exclusive.length ||
+                Math.random() < reserved / remainingAnswers) {
+                return [exclusive[pickQuotaIndexFromValues(exclusive.map(item => item.quota))].index];
+            }
+            remainingAnswers -= reserved;
+            available = available.filter(item => !isExclusiveOptionLabel(labels[item.index]));
+        }
         const remainingQuotaTotal = available.reduce((sum, item) => sum + item.quota, 0);
         const lowerBound = Math.max(minCount, remainingQuotaTotal - (remainingAnswers - 1) * maxCount);
         const upperBound = Math.min(maxCount, remainingQuotaTotal - (remainingAnswers - 1) * minCount);
@@ -3267,6 +3332,8 @@
         if (!window.confirm('清除当前问卷配置、进度和配额数据？（同时清理问卷星的作答残留与设备标识 Cookie）')) {
             return;
         }
+        clearTimeout(saveConfigTimer);
+        saveConfigTimer = null;
         localStorage.removeItem(State.surveyKey);
         clearAutomationStorage();
         clearAutomationStoppedFlag();
@@ -3706,89 +3773,38 @@
         questionNodesCacheTick = -1;
     }
 
-    // 关联题 relation 属性的真实语法（取自问卷星前端 jqmobo2.js）：
-    //   "6,2"                  「第6题选中第2项」
-    //   "150,1;2"              「第150题选中第1项 或 第2项」（; 是同题选项间的 OR）
-    //   "6,2|7,2;3"            「第6题选中第2项 且 第7题选中第2项或第3项」（| 是跨题 AND）
-    //   "152,2;3$153,2;3$..."  「$ 与 | 同义」，都是跨题 AND（手机版用 $ 作分隔）
-    // 旧实现只按 ';' 切分，会把「6,2|7,2;3」切成不可解析的段而整条丢弃，
-    // 于是问卷星本该显示的关联子题被当成「无条件题」，脚本反而把它隐藏掉，
-    // 最终这些必答子题停留在未作答状态、翻页/提交被拦。
-    // 返回结构：{ topicId, optionIndex } 的扁平数组，每个「父题 × 选项」一项；
-    // 同一条 AND 组内的多个父题按「全部满足」判定（见 isRelationSatisfied）。
+    // 题内分号表示任选，跨组 | 表示全部满足，$ 表示任一满足。
+    // 保留 AND 条件的组号，从而区分同一多选父题的不同条件组。
     function parseRelations(node) {
         const raw = String(node.getAttribute('relation') || '').trim();
-        if (!raw || raw === '0') {
-            return [];
-        }
-        // 跨题分隔符：| 与 $ 等价。统一成 | 再切，避免两种写法各写一遍逻辑。
-        const groups = raw.indexOf('|') >= 0 ? raw.split('|') : raw.split('$');
+        if (!raw || raw === '0') return [];
+        const and = raw.includes('|');
         const relations = [];
-        groups.forEach((group) => {
-            const pieces = group.split(',').map((item) => item.trim()).filter(Boolean);
-            if (pieces.length < 2) {
-                return;
+        raw.split(and ? '|' : '$').forEach((group, index) => {
+            const [topic, choices] = group.split(',');
+            if (!topic || !choices) return;
+            const topicId = topic.replace(/\D/g, '') || topic.trim();
+            for (const value of choices.split(';')) {
+                const optionIndex = Number(value);
+                if (!topicId || !Number.isInteger(optionIndex) || optionIndex < 1) continue;
+                const relation = { topicId, optionIndex };
+                if (and) relation.andGroup = index;
+                relations.push(relation);
             }
-            const topicId = (pieces[0].replace(/\D/g, '') || pieces[0]).trim();
-            if (!topicId) {
-                return;
-            }
-            // 逗号后可能是 "2" 或 "1;2"（同一父题的多个选项，OR 关系）
-            pieces.slice(1).join(',').split(';').forEach((piece) => {
-                const optionIndex = Number(String(piece).trim());
-                if (!Number.isFinite(optionIndex) || optionIndex < 1) {
-                    return;
-                }
-                relations.push({ topicId: String(topicId), optionIndex: Math.floor(optionIndex) });
-            });
         });
         return relations;
     }
 
-    // relation 的 AND 组切分：把同一 AND 组内的条件聚成一组，组内按 AND 判定。
-    // 解析失败（如只有 "14" 这种缺选项号的脏值）时返回空数组，由调用方当作「无关联」。
-    function splitRelationGroups(raw) {
-        const text = String(raw || '').trim();
-        if (!text || text === '0') {
-            return [];
-        }
-        const groups = text.indexOf('|') >= 0 ? text.split('|') : text.split('$');
-        return groups.map((group) => {
-            const pieces = group.split(',').map((item) => item.trim()).filter(Boolean);
-            if (pieces.length < 2) {
-                return [];
-            }
-            const topicId = (pieces[0].replace(/\D/g, '') || pieces[0]).trim();
-            if (!topicId) {
-                return [];
-            }
-            const optionIndexes = pieces.slice(1).join(',').split(';')
-                .map((piece) => Number(String(piece).trim()))
-                .filter((value) => Number.isFinite(value) && value >= 1)
-                .map((value) => Math.floor(value));
-            return optionIndexes.length ? { topicId: String(topicId), optionIndexes } : [];
-        }).filter((group) => group && group.topicId);
-    }
-
-    // 关联条件是否满足：每条 AND 组都必须满足；组内多个选项序号是 OR。
-    // 与问卷星前端一致（父题任一命中选项即显示子题）。
     function isRelationSatisfied(relations) {
-        if (!Array.isArray(relations) || !relations.length) {
-            return true;
-        }
+        if (!relations?.length) return true;
         const groups = new Map();
-        relations.forEach((relation) => {
-            const key = String(relation.topicId);
-            if (!groups.has(key)) {
-                groups.set(key, []);
+        for (const relation of relations) {
+            const key = relation.andGroup ?? 0;
+            if (!groups.get(key)) {
+                groups.set(key, isOptionSelectedByIndex(relation.topicId, relation.optionIndex));
             }
-            groups.get(key).push(Number(relation.optionIndex));
-        });
-        // 每个父题只要有一个被关联选项被选中即算这组满足；
-        // 多个父题之间是 AND（与问卷星 | / $ 语义一致）。
-        return Array.from(groups.entries()).every(([topicId, indexes]) => {
-            return indexes.some((index) => isOptionSelectedByIndex(topicId, index));
-        });
+        }
+        return Array.from(groups.values()).every(Boolean);
     }
 
     function findQuestionNodeById(topicId) {
@@ -3813,13 +3829,6 @@
             const label = getRelationOptionLabel(relation.topicId, relation.optionIndex);
             return `第${relation.topicId}题·${label}`;
         }).join('；');
-    }
-
-    function isRelationSatisfied(relations) {
-        if (!Array.isArray(relations) || !relations.length) {
-            return true;
-        }
-        return relations.some((relation) => isOptionSelectedByIndex(relation.topicId, relation.optionIndex));
     }
 
     function isOptionSelectedByIndex(topicId, optionIndex) {
@@ -3866,9 +3875,7 @@
     function updateAllRelationVisibility() {
         findQuestionNodes().forEach((node) => {
             const relations = parseRelations(node);
-            if (!relations.length) {
-                return;
-            }
+            if (!relations.length && !node.dataset.wjxHiddenByRelation) return;
             const satisfied = isRelationSatisfied(relations);
             // 用 data 属性标记脚本隐藏，避免直接覆盖 style.display 与问卷星自身联动冲突
             if (satisfied) {
@@ -3877,10 +3884,11 @@
                     node.removeAttribute('hidden');
                 }
             } else {
+                if (node.hidden) return;
                 if (node.dataset.wjxHiddenByRelation !== '1') {
                     node.dataset.wjxHiddenByRelation = '1';
                 }
-                node.setAttribute('hidden', '');
+                if (!node.hidden) node.setAttribute('hidden', '');
             }
         });
     }
@@ -4413,7 +4421,14 @@
     // 占比题要求各行之和恰好等于题目上的 total（卷面一般是 100）。
     function readProportionTotal(node) {
         const raw = node && node.getAttribute ? Number(node.getAttribute('total')) : NaN;
-        return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 100;
+        return Number.isSafeInteger(Math.round(raw)) && Math.round(raw) > 0 ? Math.round(raw) : 100;
+    }
+
+    function getDropdownOptions(select) {
+        return Array.from(select?.options || []).filter(option => {
+            const label = trimOptionPrefix(cleanText(option.textContent));
+            return !option.disabled && label && !PLACEHOLDER_OPTION_PATTERN.test(label);
+        });
     }
 
     function extractDetail(node, type) {
@@ -4427,9 +4442,7 @@
 
         if (type === 'dropdown') {
             const select = node.querySelector('select');
-            const optionLabels = Array.from(select ? select.options : [])
-                .map((item) => trimOptionPrefix(cleanText(item.textContent)))
-                .filter((text) => text && !PLACEHOLDER_OPTION_PATTERN.test(text));
+            const optionLabels = getDropdownOptions(select).map(item => trimOptionPrefix(cleanText(item.textContent)));
             return {
                 optionLabels: optionLabels.length ? optionLabels : ['选项1', '选项2'],
                 rowCount: 0
@@ -4476,35 +4489,14 @@
     }
 
     function extractChoiceLabels(node) {
-        // 优先只读取真实选项元素，避免把题目内部的隐藏/辅助 .label 也当成候选选项。
-        const primarySelectors = [
-            '.ulradiocheck li',
-            '.ui-controlgroup .ui-radio',
-            '.ui-controlgroup .ui-checkbox',
-            '.wjx-options li'
-        ];
-        const rawTexts = [];
-        primarySelectors.forEach((selector) => {
-            node.querySelectorAll(selector).forEach((item) => {
-                const text = trimOptionPrefix(cleanText(item.textContent));
-                if (text) {
-                    rawTexts.push(text);
-                }
-            });
+        // 与实际点击共用元素顺序。空标签或图片选项也保留自己的槽位。
+        const options = getChoiceElements(node, detectType(node));
+        if (!options.length) return Array.from(node.querySelectorAll('.label'), item => cleanText(item.textContent));
+        return options.map((option, index) => {
+            const label = option.querySelector('.label, label') || option.labels?.[0] || option;
+            return trimOptionPrefix(cleanText(label.textContent)) || option.getAttribute('aria-label') ||
+                option.querySelector('img')?.alt || '选项' + (index + 1);
         });
-        // 仅在主选择器完全没取到内容时，才用更宽（含 .label / .option-item）的兜底选择器。
-        if (rawTexts.length === 0) {
-            const fallbackSelectors = ['.label', '.option-item'];
-            fallbackSelectors.forEach((selector) => {
-                node.querySelectorAll(selector).forEach((item) => {
-                    const text = trimOptionPrefix(cleanText(item.textContent));
-                    if (text) {
-                        rawTexts.push(text);
-                    }
-                });
-            });
-        }
-        return dedupeTexts(rawTexts).slice(0, 20);
     }
 
     function extractMatrixDetail(node) {
@@ -4531,7 +4523,8 @@
             headerCells = headerCells.slice(1);
         }
 
-        const optionLabels = dedupeTexts(headerCells.map((cell) => trimOptionPrefix(cleanText(cell.textContent)))).filter(Boolean);
+        const optionLabels = headerCells.map((cell, i) =>
+            trimOptionPrefix(cleanText(cell.textContent)) || '选项' + (i + 1));
         const rowCount = getMatrixDataRows(table).length;
         return {
             optionLabels: optionLabels.length ? optionLabels : ['选项1', '选项2'],
@@ -4595,7 +4588,9 @@
             return true;
         }
         try {
-            return localStorage.getItem(AUTOMATION_STOPPED_KEY) === '1';
+            const owner = localStorage.getItem(STOP_OWNER_KEY);
+            return localStorage.getItem(taskStore.key(AUTOMATION_STOPPED_KEY)) === '1' ||
+                ((!owner || owner === State.surveyKey) && localStorage.getItem(AUTOMATION_STOPPED_KEY) === '1');
         } catch (error) {
             return false;
         }
@@ -4611,8 +4606,11 @@
     }
 
     function markAutomationStopped() {
+        automationEpoch += 1;
         automationAborted = true;
         try {
+            localStorage.setItem(taskStore.key(AUTOMATION_STOPPED_KEY), '1');
+            localStorage.setItem(STOP_OWNER_KEY, State.surveyKey);
             localStorage.setItem(AUTOMATION_STOPPED_KEY, '1');
         } catch (error) {
             logWarning('写入停止标志失败', error);
@@ -4622,7 +4620,12 @@
     function clearAutomationStoppedFlag() {
         automationAborted = false;
         try {
-            localStorage.removeItem(AUTOMATION_STOPPED_KEY);
+            localStorage.removeItem(taskStore.key(AUTOMATION_STOPPED_KEY));
+            const owner = localStorage.getItem(STOP_OWNER_KEY);
+            if (!owner || owner === State.surveyKey) {
+                localStorage.removeItem(AUTOMATION_STOPPED_KEY);
+                localStorage.removeItem(STOP_OWNER_KEY);
+            }
         } catch (error) {}
     }
 
@@ -4644,6 +4647,9 @@
             return false;
         }
         session.verifyFailures = 0;
+        clearPendingSubmission(session);
+        restoreAttemptQuotaSnapshot(session);
+        session.attemptQuotaSnapshot = null;
         session.paused = true;
         // 清零重试计数，避免暂停后状态栏还显示「已重试 N 次」造成误解。
         session.retryCount = 0;
@@ -4708,9 +4714,9 @@
     }
 
     function clearAutomationStorage() {
-        localStorage.removeItem(REMAINING_COUNT_KEY);
-        localStorage.removeItem(TOTAL_COUNT_KEY);
-        localStorage.removeItem(SURVEY_URL_KEY);
+        clearPendingSubmission();
+        sessionStorage.removeItem(RUN_KEY + State.surveyKey);
+        taskStore.remove(REMAINING_COUNT_KEY);
         clearQuotaState();
     }
 
@@ -4728,6 +4734,7 @@
     }
 
     function beginAutomationSession() {
+        automationEpoch += 1;
         // 新一轮自动化开始时复位停止标志
         clearAutomationStoppedFlag();
         hidePanelForAutomation();
@@ -4744,7 +4751,7 @@
             return;
         }
         try {
-            session.attemptQuotaSnapshot = localStorage.getItem(QUOTA_STATE_KEY) || '';
+            session.attemptQuotaSnapshot = taskStore.read(QUOTA_STATE_KEY) || '';
             saveAutomationSession(session);
         } catch (error) {
             logWarning('保存本次尝试配额快照失败', error);
@@ -4757,9 +4764,9 @@
         }
         try {
             if (!session.attemptQuotaSnapshot) {
-                localStorage.removeItem(QUOTA_STATE_KEY);
+                taskStore.remove(QUOTA_STATE_KEY);
             } else {
-                localStorage.setItem(QUOTA_STATE_KEY, session.attemptQuotaSnapshot);
+                taskStore.write(QUOTA_STATE_KEY, session.attemptQuotaSnapshot);
             }
         } catch (error) {
             logWarning('恢复本次尝试配额快照失败', error);
@@ -4772,10 +4779,11 @@
             return;
         }
         if (session.paused) {
+            automationEpoch += 1;
             session.paused = false;
             saveAutomationSession(session);
             showToast('已恢复自动化，将重新打开问卷入口。');
-            const url = session.url || localStorage.getItem(SURVEY_URL_KEY);
+            const url = session.url;
             if (url) {
                 location.href = url;
             } else {
@@ -4783,7 +4791,10 @@
             }
             return;
         }
+        automationEpoch += 1;
+        clearPendingSubmission(session);
         restoreAttemptQuotaSnapshot(session);
+        session.attemptQuotaSnapshot = null;
         session.paused = true;
         saveAutomationSession(session);
         clearTimeout(automationRedirectTimer);
@@ -4797,6 +4808,10 @@
         if (!session) {
             return;
         }
+        if (session.skipping) return;
+        const epoch = ++automationEpoch;
+        clearTimeout(automationRedirectTimer);
+        clearPendingSubmission(session);
         restoreAttemptQuotaSnapshot(session);
         session.failed = Math.max(0, Number(session.failed) || 0) + 1;
         session.remaining = Math.max(0, Number(session.remaining) || 0) - 1;
@@ -4810,13 +4825,15 @@
             return;
         }
         updateAutomationProgress();
-        const url = session.url || localStorage.getItem(SURVEY_URL_KEY);
+        const url = session.url;
         if (!url) {
             endAutomationSession('缺失问卷地址，无法继续下一份。');
             return;
         }
-        setTimeout(() => {
-            location.href = url;
+        automationRedirectTimer = setTimeout(() => {
+            if (epoch === automationEpoch && !isAutomationAborted() && loadAutomationSession()?.skipping) {
+                location.href = url;
+            }
         }, 500);
     }
 
@@ -4998,8 +5015,21 @@
     let questionObserver = null;
     let rescanTimer = null;
     function scheduleRescan() {
+        if (!relationListenersBound) {
+            const schedule = (event) => {
+                if (!event.target.closest?.(QUESTION_NODE_SELECTORS.join(','))) return;
+                clearTimeout(relationVisibilityTimer);
+                relationVisibilityTimer = setTimeout(() => {
+                    relationVisibilityTimer = null;
+                    updateAllRelationVisibility();
+                }, 0);
+            };
+            document.addEventListener('click', schedule, true);
+            document.addEventListener('change', schedule, true);
+            relationListenersBound = true;
+        }
         setTimeout(() => {
-            if (document.getElementById(PANEL_ID)) {
+            if (document.getElementById(PANEL_ID) && !isAutomationActive()) {
                 refreshQuestions({ silent: true, preserveInputs: true });
             }
         }, 1500);
@@ -5009,13 +5039,14 @@
         const root = document.querySelector('#divQuestion, #divContent, form') || document.body;
         try {
             questionObserver = new MutationObserver((mutations) => {
-                const hasQuestionMutation = mutations.some((mutation) => {
-                    return Array.from(mutation.addedNodes).some((node) => {
-                        return node instanceof HTMLElement
-                            && !node.closest(`#${PANEL_ID}`)
-                            && !node.closest('.wjx-toast')
-                            && !node.closest('.wjx-progress-modal');
-                    });
+                const hasQuestionMutation = mutations.some(mutation => {
+                    const target = mutation.target;
+                    if (target.closest?.('#' + PANEL_ID + ', .wjx-toast, .wjx-progress-modal')) return false;
+                    if (mutation.type === 'attributes') {
+                        return target.matches(QUESTION_NODE_SELECTORS.join(','));
+                    }
+                    return [...mutation.addedNodes, ...mutation.removedNodes].some(node =>
+                        node instanceof HTMLElement && !node.matches('#' + PANEL_ID + ', .wjx-toast, .wjx-progress-modal'));
                 });
                 if (!hasQuestionMutation) {
                     return;
@@ -5029,22 +5060,31 @@
                     }
                 }, 450);
             });
-            questionObserver.observe(root, { childList: true, subtree: true });
+            questionObserver.observe(root, { childList: true, attributes: true, attributeFilter: ['relation', 'req', 'minvalue', 'maxvalue'], subtree: true });
         } catch (error) {
             logWarning('创建 DOM 观察器失败', error);
         }
     }
 
     function startAutomation() {
-        const count = State.config.targetCount;
-        if (count <= 0) {
+        const count = Number(State.config.targetCount);
+        if (!Number.isSafeInteger(count) || count <= 0) {
             showToast('请输入有效的设计份数。');
             return;
         }
         if (!validateCountModeBeforeStart()) {
             return;
         }
-        saveAutomationSession({
+        if (isAutomationActive()) return;
+        const runId = String(Date.now()) + '_' + Math.random();
+        try {
+            sessionStorage.setItem(RUN_KEY + State.surveyKey, runId);
+        } catch (error) {
+            showToast('无法保存本标签页的任务信息，已取消启动。');
+            return;
+        }
+        if (!saveAutomationSession({
+            runId,
             surveyKey: State.surveyKey,
             remaining: count,
             total: count,
@@ -5056,14 +5096,16 @@
             attemptQuotaSnapshot: null,
             completionHandled: false,
             url: location.href
-        });
+        })) {
+            showToast('无法保存任务进度，已取消启动。');
+            return;
+        }
         if (isCountMode()) {
             initQuotaState();
         } else {
             clearQuotaState();
         }
         beginAutomationSession();
-        clearAutomationStoppedFlag();
         executeAutoFillAndSubmit();
     }
 
@@ -5101,7 +5143,19 @@
         scannedQuestions.forEach((question) => {
             const index = mergedQuestions.findIndex((item) => String(item.id) === String(question.id) && item.type === question.type);
             if (index >= 0) {
-                mergedQuestions[index] = mergeQuestionConfig(mergedQuestions[index], question);
+                const previous = mergedQuestions[index];
+                const next = mergeQuestionConfig(previous, question);
+                if (JSON.stringify(previous.optionLabels) !== JSON.stringify(next.optionLabels) ||
+                    JSON.stringify(previous.relations) !== JSON.stringify(next.relations) ||
+                    previous.rowCount !== next.rowCount || previous.minSelections !== next.minSelections ||
+                    previous.maxSelections !== next.maxSelections || previous.textRequirement !== next.textRequirement ||
+                    previous.pickerBased !== next.pickerBased || previous.title !== next.title) {
+                    changed = true;
+                    if (previous.weights?.length !== next.weights?.length || previous.rowCount !== next.rowCount) {
+                        newQuestionKeys.add(String(question.id) + ':' + question.type);
+                    }
+                }
+                mergedQuestions[index] = next;
             } else {
                 const nextQuestion = Object.assign({}, question);
                 mergedQuestions.push(nextQuestion);
@@ -5120,12 +5174,7 @@
                         return;
                     }
                     const optionCount = Array.isArray(question.optionLabels) ? question.optionLabels.length : 0;
-                    let total = getExpectedCountTotalForQuestion(question);
-                    if (question.type === 'checkbox') {
-                        const minSel = Math.max(1, Number(question.minSelections) || 1);
-                        total *= minSel;
-                    }
-                    question.weights = distributeCountsEvenly(optionCount, total);
+                    question.weights = buildRandomWeightValues(optionCount, question);
                 });
             }
             saveConfig();
@@ -5171,124 +5220,101 @@
         return next;
     }
 
-    async function fillAllQuestions(options) {
-        const settings = Object.assign({ stopBeforeSubmit: false }, options);
-        const filledQuestionIds = new Set();
-        for (let pageIndex = 0; pageIndex < MAX_AUTO_PAGES; pageIndex++) {
-            if (isAutomationInterrupted()) {
-                return { submitted: false, aborted: true };
-            }
-            syncQuestionConfigForCurrentPage();
-            updateAllRelationVisibility();
-            const visibleNodes = getVisibleQuestionNodes();
-            if (!visibleNodes.length) {
-                throw new Error('当前页面未识别到可填写题目');
-            }
-
-            let filledOnPage = false;
-            for (let pass = 0; pass < 8; pass++) {
-                if (isAutomationInterrupted()) {
-                    return { submitted: false, aborted: true };
-                }
-                updateAllRelationVisibility();
-                let filledInPass = false;
-                for (const node of getVisibleQuestionNodes()) {
-                    if (isAutomationInterrupted()) {
-                        return { submitted: false, aborted: true };
-                    }
-                    const questionId = extractQuestionId(node, 0);
-                    if (filledQuestionIds.has(questionId)) {
-                        continue;
-                    }
-                    const relations = parseRelations(node);
-                    if (relations.length && !isRelationSatisfied(relations)) {
-                        continue;
-                    }
-                    const question = findConfigQuestionForNode(questionId, node);
-                    if (!question || question.enabled === false) {
-                        continue;
-                    }
-                    const filled = await fillQuestion(question, node);
-                    if (filled) {
-                        filledQuestionIds.add(questionId);
-                        updateAllRelationVisibility();
-                        await scaledDelay(200, 500);
-                        filledInPass = true;
-                        filledOnPage = true;
-                    }
-                }
-                if (!filledInPass) {
-                    break;
-                }
-            }
-
-            if (!filledOnPage) {
-                const pendingVisible = getVisibleQuestionNodes().filter((node) => {
-                    const questionId = extractQuestionId(node, 0);
-                    if (filledQuestionIds.has(questionId)) {
-                        return false;
-                    }
-                    const relations = parseRelations(node);
-                    const question = findConfigQuestionForNode(questionId, node);
-                    if (!question || question.enabled === false) {
-                        return false;
-                    }
-                    return !relations.length || isRelationSatisfied(relations);
-                });
-                if (pendingVisible.length) {
-                    // 判断是否是配额耗尽导致的填写失败
-                    const quotaExhausted = pendingVisible.some((node) => {
-                        const qid = extractQuestionId(node, 0);
-                        return isCountMode() && supportsCountDistribution(findConfigQuestionByTopicId(qid))
-                            && !getQuotaEntry(qid);
-                    });
-                    if (quotaExhausted) {
-                        throw new Error('部分题目配额已耗尽，无法继续填写（可跳过当前份或切换为比例模式）');
-                    }
-                    throw new Error('存在未填写的关联题目，请检查父题选项是否已选中');
-                }
-            }
-
-            // 页面签名在填写完成后、翻页前捕获，避免父题填写导致关联子题出现后签名变化，
-            // 被 waitForNextPage 误判为「已翻页」
-            const pageSignature = getPageStateSignature();
-            const action = await advanceSurvey(pageSignature);
-            if (action === 'next') {
+    function checkPageAnswers(filledIds) {
+        const missing = [];
+        const exhausted = [];
+        for (const node of getVisibleQuestionNodes()) {
+            const id = extractQuestionId(node, 0);
+            if (filledIds.has(id) || !isRelationSatisfied(parseRelations(node))) continue;
+            const q = findConfigQuestionForNode(id, node);
+            const required = node.getAttribute('req') === '1' || !!node.querySelector('[required]');
+            if (q && (q.enabled === false || q.pickerBased)) {
+                if (required && !hasManualAnswer(node, q)) missing.push(id);
                 continue;
             }
-            if (action === 'submit') {
-                if (settings.stopBeforeSubmit) {
-                    return { submitted: false, readyToSubmit: true };
+            if (q && isCountMode() && supportsCountDistribution(q.type)) {
+                const entry = getQuotaEntry(id);
+                const rows = entry?.type === 'matrix' ? entry.rows : [entry?.values];
+                if (!rows?.length || rows.some(row => !row?.some(value => value > 0))) {
+                    exhausted.push(id);
+                    continue;
                 }
-                await scaledDelay(800, 1500);
-                const result = await submitSurvey();
-                if (!result || !result.ok) {
-                    // 不在此处累计 failed：本次 attempt 失败会触发上层 catch 的重试逻辑，
-                    // 重试成功则应视为同一份提交成功；只有用户主动「跳过当前份」时才计 failed。
-                    // 在此累加会让进度框在重试期间显示「失败 N 份」放大失败数。
-                    if (result && result.reason === 'no-submit-button') {
-                        throw new Error('进入提交分支后仍未找到提交按钮');
-                    }
-                    if (result && result.verificationFailed) {
-                        // 服务端按设备/IP 风控：先把本次计入风控失败数，达阈值则暂停并由上层收手，
-                        // 不能让它落进「重试 2 次」的老路，否则只会把风控等级撞得更高。
-                        if (noteVerificationFailure()) {
-                            return { submitted: false, riskControlled: true };
-                        }
-                        const verificationError = new Error('进入提交分支后提交未成功（可能验证码未通过）');
-                        verificationError.verificationFailed = true;
-                        throw verificationError;
-                    }
-                    throw new Error('进入提交分支后提交未成功（可能验证码未通过）');
-                }
-                return { submitted: true };
             }
-            if (action === 'stalled') {
-                throw new Error('检测到下一页按钮，但页面未成功翻页');
-            }
-            return { submitted: false };
+            if (required || (q && q.type !== 'unknown')) missing.push(id);
         }
-        throw new Error(`已达到自动翻页上限 ${MAX_AUTO_PAGES} 页，请检查是否卡在分页或验证环节`);
+        if (exhausted.length) throw new Error('以下题目配额已耗尽或缺失：' + exhausted.join('、'));
+        if (missing.length) throw new Error('以下题目未填写或未通过校验，请手动检查：' + missing.join('、'));
+    }
+
+    function hasManualAnswer(node, question) {
+        if (question.type === 'dropdown') {
+            const selected = node.querySelector('select')?.selectedOptions[0];
+            return !!selected && !PLACEHOLDER_OPTION_PATTERN.test(cleanText(selected.textContent)) && !!selected.value;
+        }
+        if (['radio', 'checkbox', 'rating'].includes(question.type)) {
+            const items = getChoiceElements(node, question.type).filter(item => isChoiceSelected(item, question.type));
+            return items.length >= (question.minSelections || 1) &&
+                (!question.maxSelections || items.length <= question.maxSelections);
+        }
+        if (question.type === 'matrix') {
+            const rows = getMatrixDataRows(node).filter(isNodeVisible);
+            return rows.length > 0 && rows.every(row => getMatrixRowOptions(row).some(isMatrixOptionSelected));
+        }
+        const fields = Array.from(node.querySelectorAll('input:not([type="hidden"]), textarea, [contenteditable]'))
+            .filter(isNodeVisible);
+        return fields.length > 0 && fields.every(field =>
+            !!String(field.value ?? field.textContent).trim() && (!field.validity || field.validity.valid));
+    }
+
+    async function fillAllQuestions(options) {
+        const { stopBeforeSubmit = false } = options || {};
+        const epoch = automationEpoch;
+        const interrupted = () => epoch !== automationEpoch || isAutomationInterrupted();
+        const filledIds = new Set();
+        for (let pageIndex = 0; pageIndex < MAX_AUTO_PAGES; pageIndex++) {
+            if (interrupted()) return { aborted: true };
+            syncQuestionConfigForCurrentPage();
+            updateAllRelationVisibility();
+            if (!getVisibleQuestionNodes().length) throw new Error('当前页面未识别到可填写题目');
+
+            for (let pass = 0; pass < 8; pass++) {
+                let changed = false;
+                for (const node of getVisibleQuestionNodes()) {
+                    if (interrupted()) return { aborted: true };
+                    const id = extractQuestionId(node, 0);
+                    if (filledIds.has(id) || !isRelationSatisfied(parseRelations(node))) continue;
+                    const q = findConfigQuestionForNode(id, node);
+                    if (!q || q.enabled === false) continue;
+                    if (await fillQuestion(q, node)) {
+                        if (interrupted()) return { aborted: true };
+                        filledIds.add(id);
+                        updateAllRelationVisibility();
+                        await scaledDelay(200, 500);
+                        changed = true;
+                    }
+                }
+                if (!changed) break;
+            }
+            if (interrupted()) return { aborted: true };
+            updateAllRelationVisibility();
+            checkPageAnswers(filledIds);
+            const action = await advanceSurvey(getPageStateSignature(), epoch);
+            if (interrupted()) return { aborted: true };
+            if (action === 'next') continue;
+            if (action === 'stalled') throw new Error('检测到下一页按钮，但页面未成功翻页');
+            if (action !== 'submit') throw new Error('未找到下一页或提交按钮');
+            if (stopBeforeSubmit) return { submitted: false, readyToSubmit: true };
+
+            await scaledDelay(800, 1500);
+            if (interrupted() || !isAutomationStillActive()) return { aborted: true };
+            checkPageAnswers(filledIds);
+            const result = await submitSurvey(epoch);
+            if (interrupted() || result.reason === 'interrupted') return { aborted: true };
+            if (result.ok) return { submitted: true };
+            if (result.verificationFailed && noteVerificationFailure()) return { riskControlled: true };
+            throw new Error(result.verificationFailed ? '提交未确认成功，请检查页面提示' : '未找到提交按钮');
+        }
+        throw new Error('已达到自动翻页上限，请检查是否卡在分页或验证环节');
     }
 
     async function fillQuestion(question, node) {
@@ -5306,13 +5332,28 @@
             }
             case 'checkbox': {
                 const indices = pickCheckboxIndicesForQuestion(question);
-                const selectedIndices = indices.filter((idx) => clickOption(node, idx, question.type, question));
-                if (isCountMode()) {
-                    selectedIndices.forEach((idx) => consumeFlatQuota(question.id, idx));
+                const target = new Set(indices);
+                if (target.size < Math.max(1, question.minSelections || 0) ||
+                    (question.maxSelections && target.size > question.maxSelections)) return false;
+                const options = getChoiceElements(node, 'checkbox');
+                for (const [index, option] of options.entries()) {
+                    if (target.has(index) || !isChoiceSelected(option, 'checkbox')) continue;
+                    const trigger = option.querySelector('.label, .jqcheck, input[type="checkbox"]') || option;
+                    trigger.click();
+                    if (isChoiceSelected(option, 'checkbox') && trigger !== option) option.click();
+                    if (isChoiceSelected(option, 'checkbox')) {
+                        const input = option.querySelector('input[type="checkbox"]');
+                        if (input && input !== trigger) input.click();
+                    }
+                    if (isChoiceSelected(option, 'checkbox')) return false;
                 }
+                if (!indices.every(index => clickOption(node, index, question.type, question))) return false;
+                const actual = getChoiceElements(node, 'checkbox');
+                if (actual.length !== options.length ||
+                    actual.some((option, index) => isChoiceSelected(option, 'checkbox') !== target.has(index))) return false;
+                if (isCountMode()) indices.forEach(index => consumeFlatQuota(question.id, index));
                 updateAllRelationVisibility();
-                const minRequired = Math.max(0, Number(question.minSelections) || 0);
-                return selectedIndices.length > 0 && (minRequired === 0 || selectedIndices.length >= minRequired);
+                return true;
             }
             case 'text': {
                 // fillText 内部会查询可见输入框并按索引错开取值。
@@ -5676,7 +5717,8 @@
                 index,
                 weight: Number.isFinite(numeric) && numeric > 0 ? numeric : 0
             };
-        });
+        }).filter(item => minCount < 2 || !isExclusiveOptionLabel(optionLabels?.[item.index]));
+        if (pool.length < minCount) return [];
         const positiveCount = pool.filter((item) => item.weight > 0).length;
 
         // 数量上限不能凭空凑数：卷面没写项数（minvalue/maxvalue 都没配，例如第 30 题）
@@ -5834,6 +5876,7 @@
         }
         return getVisibleActionButtons().find((button) => {
             const text = getButtonText(button);
+            if (isSubmitControl(button)) return false;
             if (button.matches('#divStart')) {
                 return true;
             }
@@ -5844,38 +5887,30 @@
         }) || null;
     }
 
+    function isSubmitControl(button) {
+        return !!button && (!!button.closest('#submit_button, .submitbutton, .btn-submit, [type="submit"], #divSubmit') ||
+            isSubmitButtonText(getButtonText(button)) ||
+            (button.id === 'ctlNext' && !isNextButtonText(getButtonText(button))));
+    }
+
     function getNextPageButton() {
         const exact = document.querySelector('#divNext');
-        if (exact && isNodeVisible(exact)) {
+        if (exact && isNodeVisible(exact) && !isSubmitControl(exact) && !isSubmitControl(resolveActionTarget(exact))) {
             return resolveActionTarget(exact);
         }
-        const candidates = getVisibleActionButtons();
-        return candidates.find((button) => {
-            const text = getButtonText(button);
-            const onclick = getElementOnclickText(button);
-            if (button.id === 'divNext' || button.id === 'ctlNext') {
-                return !isSubmitButtonText(text);
-            }
-            return isNextButtonText(text) || /next|page/i.test(onclick) || /next/i.test(button.id || '');
+        return getVisibleActionButtons().find((button) => {
+            if (isSubmitControl(button) || isSubmitControl(resolveActionTarget(button))) return false;
+            return isNextButtonText(getButtonText(button)) || /next/i.test(getElementOnclickText(button)) ||
+                /next/i.test(button.id || '');
         }) || null;
     }
 
     function getSubmitButton() {
-        const exactCandidates = Array.from(document.querySelectorAll('#ctlNext, #submit_button, .submitbutton, .btn-submit'));
-        const exact = exactCandidates.find((button) => isNodeVisible(button));
-        if (exact) {
-            return resolveActionTarget(exact);
-        }
-        return getVisibleActionButtons().find((button) => {
-            const text = getButtonText(button);
-            if (button.matches('#submit_button, .submitbutton, .btn-submit')) {
-                return true;
-            }
-            if (button.matches('#ctlNext')) {
-                return isSubmitButtonText(text) && !isNextButtonText(text);
-            }
-            return isSubmitButtonText(text);
-        }) || null;
+        const candidates = getVisibleActionButtons();
+        const exact = candidates.find(button =>
+            button.matches('#ctlNext, #submit_button, .submitbutton, .btn-submit') && isSubmitControl(button));
+        if (exact) return resolveActionTarget(exact);
+        return candidates.find(button => isSubmitButtonText(getButtonText(button)) || button.matches('[type="submit"]')) || null;
     }
 
     function getPageStateSignature() {
@@ -5935,11 +5970,12 @@
         return waitForQuestionPage();
     }
 
-    async function advanceSurvey(previousSignature) {
+    async function advanceSurvey(previousSignature, epoch) {
         const nextPageButton = getNextPageButton();
         if (nextPageButton) {
             clickActionButton(nextPageButton);
             let pageChanged = await waitForNextPage(previousSignature);
+            if (epoch !== automationEpoch || isAutomationInterrupted()) return null;
             if (!pageChanged) {
                 triggerNativeNextPage(nextPageButton);
                 pageChanged = await waitForNextPage(previousSignature);
@@ -5960,7 +5996,8 @@
             .find((candidate) => isNodeVisible(candidate)) || element;
     }
 
-    function clickActionButton(button) {
+    function clickActionButton(button, epoch = automationEpoch) {
+        if (epoch !== automationEpoch || isAutomationInterrupted()) return false;
         const actionTarget = resolveActionTarget(button);
         if (!actionTarget) {
             return false;
@@ -5980,6 +6017,7 @@
         dispatchMouseLikeEvent(target, 'pointerup', clientX, clientY, { buttons: 0, pressure: 0 });
         dispatchMouseLikeEvent(target, 'mouseup', clientX, clientY, { buttons: 0 });
         dispatchTouchLikeEvent(target, 'touchend', clientX, clientY);
+        if (epoch !== automationEpoch || isAutomationInterrupted()) return false;
         if (typeof actionTarget.click === 'function') {
             actionTarget.click();
         }
@@ -6059,6 +6097,7 @@
     }
 
     function getChoiceElements(node, type) {
+        if (type === 'dropdown') return getDropdownOptions(node.querySelector('select'));
         const controlGroup = node.querySelector('.ui-controlgroup');
         if (type === 'checkbox' && controlGroup) {
             const directOptions = Array.from(controlGroup.children).filter((item) => item.matches('.ui-checkbox, li, .option-item'));
@@ -6073,11 +6112,11 @@
             }
         }
         if (type === 'checkbox') {
-            const options = Array.from(node.querySelectorAll('.ui-controlgroup .ui-checkbox, .ulradiocheck > li, .option-item'));
+            const options = Array.from(node.querySelectorAll('.ui-controlgroup .ui-checkbox, .ulradiocheck > li, .wjx-options li, .option-item'));
             return options.length ? options : Array.from(node.querySelectorAll('input[type="checkbox"]'));
         }
         if (type === 'radio' || type === 'rating') {
-            const options = Array.from(node.querySelectorAll('.ui-controlgroup .ui-radio, .ulradiocheck > li, .scale-div li, .rating-star, .onscore, .starlevel, .option-item'));
+            const options = Array.from(node.querySelectorAll('.ui-controlgroup .ui-radio, .ulradiocheck > li, .wjx-options li, .scale-div li, .rating-star, .onscore, .starlevel, .option-item'));
             return options.length ? options : Array.from(node.querySelectorAll('input[type="radio"]'));
         }
         return [];
@@ -6194,31 +6233,23 @@
     }
 
     function clickOption(node, index, type, question) {
+        if (!Number.isInteger(index) || index < 0) return false;
         if (type === 'dropdown') {
             const select = node.querySelector('select');
-            if (select && select.options.length > index) {
-                let realIndex = index;
-                // If the first option is a placeholder, we skip it
-                if (select.options[0] && PLACEHOLDER_OPTION_PATTERN.test(cleanText(select.options[0].textContent))) {
-                    realIndex += 1;
-                }
-                if (select.options[realIndex]) {
-                    select.selectedIndex = realIndex;
-                    select.dispatchEvent(new Event('change', { bubbles: true }));
-                    return select.selectedIndex === realIndex;
-                }
-            }
-            return false;
+            const option = getDropdownOptions(select)[index];
+            if (!option || select.disabled) return false;
+            select.selectedIndex = option.index;
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+            return select.selectedOptions[0] === option;
         }
 
         const options = getChoiceElements(node, type);
         if (options[index]) {
             const option = options[index];
-            // checkbox 重试时如果已选中则直接跳过，避免 toggle 导致取消勾选
-            if (type === 'checkbox' && isChoiceSelected(option, type)) {
-                return true;
-            }
             const optionFill = getOptionFillConfig(question, index, option);
+            if (type === 'checkbox' && isChoiceSelected(option, type)) {
+                return !optionFill?.enabled || fillInlineOptionInput(option, optionFill.value);
+            }
             let selected = clickChoiceElement(option, type, optionFill);
             if (!isChoiceSelected(option, type)) {
                 const fallback = option.querySelector(type === 'checkbox' ? 'input[type="checkbox"]' : 'input[type="radio"]');
@@ -6236,15 +6267,15 @@
                     });
                 }
             }
-            return selected || isChoiceSelected(option, type);
+            if (optionFill?.enabled && readInlineOptionInput(option) !== optionFill.value) return false;
+            return selected && isChoiceSelected(option, type);
         }
         return false;
     }
 
     // 取某个选项的「内嵌填空」配置。question.optionFills 与选项下标一一对应。
     // 返回 null 表示该选项没有内嵌框（普通选项）；返回 {enabled:false} 表示有框但用户明确留空。
-    // 若用户在面板里没填值但选项确实带必填内嵌框，这里按单位生成一个合理值兜底——
-    // 否则该题会被问卷星判成「未作答」，整个批次卡在这里。
+    // 已配置的空值保留留空意图，只有未配置的输入框才生成建议值。
     function getOptionFillConfig(question, optionIndex, optionElement) {
         if (!optionElement || !optionHasInlineInput(optionElement)) {
             return null;
@@ -6254,7 +6285,7 @@
         if (value) {
             return { enabled: true, value };
         }
-        if (entry && entry.enabled === false) {
+        if (entry && (entry.enabled === false || entry.value != null)) {
             return { enabled: false, value: '' };
         }
         return { enabled: true, value: suggestInlineOptionValue(optionElement) };
@@ -6280,14 +6311,33 @@
         return isReadonly && /openCityBox|showPicker|openSelect|layer\.open|selectBox/i.test(onclick);
     }
 
+    function isNumberAllowed(input, value) {
+        const numeric = Number(value);
+        if (!String(value).trim() || !Number.isFinite(numeric)) return false;
+        const min = readNumericBound(input, ['minword', 'min'], -Infinity);
+        const max = readNumericBound(input, ['maxword', 'max'], Infinity);
+        if (numeric < min || numeric > max) return false;
+        if (/整数/.test(input.getAttribute('verify') || '') && !Number.isInteger(numeric)) return false;
+        if (input.type !== 'number' || input.step === 'any') return true;
+        const step = readNumericBound(input, ['step'], 1);
+        const units = (numeric - (Number.isFinite(min) ? min : 0)) / step;
+        return Math.abs(units - Math.round(units)) < 1e-8;
+    }
+
     function generateInputValue(input, baseText) {
         const requirement = detectTextRequirement(input);
         // 候选项（用户配置的词库）优先：只要格式符合校验就直接使用，
         // 这样「11 / 12 / 13」这类用户明确指定的度数才会真正被填进去。
-        if (baseText && isContentAllowedForRequirement(baseText, requirement)) {
+        if (baseText && isContentAllowedForRequirement(baseText, requirement) &&
+            (requirement !== 'number' || isNumberAllowed(input, baseText))) {
             return String(baseText).trim();
         }
         const generated = generateValueForRequirement(requirement, input);
+        if (requirement === 'number' && !isNumberAllowed(input, generated)) {
+            const min = readNumericBound(input, ['minword', 'min'], 0);
+            const max = readNumericBound(input, ['maxword', 'max'], min);
+            return [min, max, Math.ceil(min)].filter(value => isNumberAllowed(input, value)).map(String)[0] || '';
+        }
         if (generated) {
             return generated;
         }
@@ -6320,13 +6370,15 @@
         // 每个输入框都先取一个候选内容，再按该框自己的校验规则决定用候选还是生成值。
         // 这样 verify='数字' 的输入框会直接填用户配置的「11」，而不是凭空生成手机号。
         let textIndex = 0;
-        writable.forEach((input) => {
+        return writable.every((input) => {
             const candidate = pickRandomText(usableContent, question, textIndex);
             textIndex += 1;
             const value = generateInputValue(input, candidate);
+            if (!value) return false;
             writeTextInput(input, value);
-        });
-        return true;
+            return input.value === String(value) && input.validity.valid &&
+                (detectTextRequirement(input) !== 'number' || isNumberAllowed(input, input.value));
+        }) && writable.length === inputs.length;
     }
 
     // 往填空题输入框写值。
@@ -6347,20 +6399,31 @@
     function fillSlide(node, minScore, maxScore) {
         const lower = clampScore(minScore, 1);
         const upper = Math.max(lower, clampScore(maxScore, 100));
-        const value = randomInt(lower, upper);
         const input = node.querySelector('input[type="range"], input[type="hidden"], input[type="number"], input[type="text"][id^="q"], input[name^="q"]');
         if (!input) {
             return false;
         }
+        const min = readNumericBound(input, ['min'], 0);
+        const max = readNumericBound(input, ['max'], 100);
+        const step = readNumericBound(input, ['step'], 1);
+        if (min > max || step <= 0) return false;
+        const low = Math.max(0, Math.ceil((lower - min) / step));
+        const high = Math.floor((Math.min(upper, max) - min) / step);
+        if (high < low) {
+            const display = node.querySelector('.slider-value, .scale-value, .slider_num, .slider-value-text');
+            if (display) display.textContent = input.value;
+            return false;
+        }
+        const value = min + randomInt(low, high) * step;
         input.value = String(value);
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.dispatchEvent(new Event('change', { bubbles: true }));
 
         const visibleDisplay = node.querySelector('.slider-value, .scale-value, .slider_num, .slider-value-text');
         if (visibleDisplay) {
-            visibleDisplay.textContent = String(value);
+            visibleDisplay.textContent = String(input.value);
         }
-        return true;
+        return input.validity.valid && Number(input.value) >= lower && Number(input.value) <= upper;
     }
 
     // 取占比题真正可作答的输入框：带 issum 属性的滑动输入，
@@ -6471,41 +6534,19 @@
             ? question.weights
             : distributeRatiosToTotal(inputs.length, total);
 
-        const values = weights.map((value) => {
-            const numeric = Number(value);
-            return Number.isFinite(numeric) && numeric > 0 ? Math.round(numeric) : 0;
-        });
-        let diff = values.reduce((sum, value) => sum + value, 0) - total;
-        while (diff !== 0) {
-            let extremum = 0;
-            for (let i = 1; i < values.length; i++) {
-                if (diff > 0 ? values[i] > values[extremum] : values[i] < values[extremum]) {
-                    extremum = i;
-                }
-            }
-            const step = diff > 0 ? -1 : 1;
-            if (values[extremum] + step < 0) {
-                break;
-            }
-            values[extremum] += step;
-            diff += step;
-        }
-
-        let filled = false;
+        const values = allocateShares(weights, total);
+        if (values.length !== inputs.length || total <= 0) return false;
         inputs.forEach((input, index) => {
             const value = String(values[index] || 0);
             input.value = value;
             input.dispatchEvent(new Event('input', { bubbles: true }));
             input.dispatchEvent(new Event('change', { bubbles: true }));
             syncProportionSliderVisual(input, value, total);
-            if (!filled && value !== '0') {
-                filled = true;
-            }
             if (labels[index] && !input.getAttribute('aria-label')) {
                 input.setAttribute('aria-label', labels[index]);
             }
         });
-        return filled || values.some((value) => value > 0);
+        return inputs.every((input, index) => input.value !== '' && Number(input.value) === values[index]);
     }
 
     // rangeslider 由脚本单独渲染，改 input.value 不会自动移动手柄，
@@ -6600,49 +6641,40 @@
         );
     }
 
+    function isMatrixOptionSelected(option) {
+        return isChoiceSelected(option, 'radio') || isChoiceSelected(option, 'checkbox') ||
+            option.matches('.rate-onlarge, .rate-onchk, [aria-checked="true"]') ||
+            !!option.querySelector('input:checked, .rate-onlarge, .rate-onchk, [aria-checked="true"]');
+    }
+
     function fillMatrix(node, question) {
         const rows = getMatrixDataRows(node);
-        const rowIndexBase = getMatrixRowIndexBase(rows);
-        let attempted = 0;
-        let succeeded = 0;
-        rows.forEach((row, domIndex) => {
-            // 手机版数据行的单元格里只有 <a class="rate-off">，没有任何文本，
-            // 不能再用「行文本非空」当作数据行判据（那会把 6 行全跳过）。
-            if (!getMatrixRowOptions(row).length) {
-                return;
-            }
-            attempted += 1;
-            const quotaRowIndex = getMatrixQuotaRowIndex(row, domIndex, rowIndexBase);
-            const index = pickMatrixRowIndex(question, quotaRowIndex);
+        const base = getMatrixRowIndexBase(rows);
+        const selections = [];
+        for (const [domIndex, row] of rows.entries()) {
+            if (!isNodeVisible(row)) continue;
             const options = getMatrixRowOptions(row);
-            if (!options[index]) {
-                return;
-            }
+            if (!options.length) continue;
+            const rowIndex = getMatrixQuotaRowIndex(row, domIndex, base);
+            const index = pickMatrixRowIndex(question, rowIndex);
             const option = options[index];
-            let rowFilled = false;
-            if (option.matches('a[dval], .rate-off, .rate-on, .rate-offlarge, .rate-onlarge')) {
-                option.click();
-                rowFilled = true;
-            } else if (option.matches('td, th')) {
-                const clickable = option.querySelector('a[dval], .rate-off, .rate-on, .rate-offlarge, .rate-onlarge, .ui-radio, .ui-checkbox, input[type="radio"], input[type="checkbox"]');
-                if (clickable) {
-                    clickable.click();
-                    rowFilled = true;
+            if (!option) return false;
+            if (!isMatrixOptionSelected(option)) {
+                if (option.matches('.ui-radio, .ui-checkbox, .jqRadio, .jqCheckbox')) {
+                    clickChoiceElement(option, option.querySelector('input[type="checkbox"]') ? 'checkbox' : 'radio');
                 } else {
-                    option.click();
-                    rowFilled = true;
-                }
-            } else {
-                rowFilled = clickChoiceElement(option, option.querySelector('input[type="checkbox"]') ? 'checkbox' : 'radio');
-            }
-            if (rowFilled) {
-                succeeded += 1;
-                if (isCountMode()) {
-                    consumeMatrixQuota(question.id, quotaRowIndex, index);
+                    const control = option.querySelector('a[dval], .rate-off, .rate-offlarge, input[type="radio"], input[type="checkbox"]');
+                    (control || option).click();
                 }
             }
-        });
-        return attempted > 0 && succeeded === attempted;
+            if (!isMatrixOptionSelected(option)) return false;
+            selections.push({ rowIndex, index });
+        }
+        // 整题核对完再扣配额，某一行失败时重试不会重复消耗前几行。
+        if (isCountMode()) {
+            selections.forEach(({rowIndex, index}) => consumeMatrixQuota(question.id, rowIndex, index));
+        }
+        return selections.length > 0;
     }
 
     async function waitForCondition(checker, timeoutMs, intervalMs) {
@@ -6900,7 +6932,7 @@
         return popupGone;
     }
 
-    async function handleVerification(timeoutMs) {
+    async function handleVerification(timeoutMs, epoch = automationEpoch) {
         const deadline = Date.now() + (timeoutMs || 12000);
         let handled = false;
         let securityConfirmed = false;
@@ -6909,12 +6941,14 @@
         let idleSince = Date.now();
 
         while (Date.now() < deadline) {
+            if (epoch !== automationEpoch || isAutomationInterrupted()) return false;
             let activeThisTick = false;
 
             if (!securityConfirmed) {
                 const confirmBtn = getSecurityCheckConfirmButton(getSecurityCheckDialog());
                 if (confirmBtn) {
                     await sleep(randomInt(SECURITY_DIALOG_CONFIRM_DELAY_MIN_MS, SECURITY_DIALOG_CONFIRM_DELAY_MAX_MS));
+                    if (epoch !== automationEpoch || isAutomationInterrupted()) return false;
                     clickConfirmFast(confirmBtn);
                     await sleep(SECURITY_DIALOG_POST_CLICK_MS);
                     securityConfirmed = true;
@@ -6938,6 +6972,7 @@
                 if (rectMask && isElementVisible(rectMask)) {
                     rectMask.click();
                     await sleep(2000);
+                    if (epoch !== automationEpoch || isAutomationInterrupted()) return false;
                     await simulateSlider();
                     // 只有当滑块弹层真的消失或出现成功标志才视为已处理，
                     // 否则下一轮 while 还能再次尝试拖动。
@@ -6966,22 +7001,28 @@
         return handled;
     }
 
-    async function submitSurvey() {
+    async function submitSurvey(epoch = automationEpoch) {
+        const interrupted = () => epoch !== automationEpoch || !isAutomationStillActive();
+        if (interrupted()) return { ok: false, reason: 'interrupted' };
         const submitBtn = getSubmitButton();
         if (!submitBtn) {
             return { ok: false, reason: 'no-submit-button' };
         }
 
-        clickActionButton(submitBtn);
-        const verificationHandled = await handleVerification();
+        if (!recordPendingSubmission()) throw new Error('无法保存提交确认记录，已取消点击');
+        clickActionButton(submitBtn, epoch);
+        if (interrupted()) return { ok: false, reason: 'interrupted' };
+        if (isCompletionPage()) return { ok: true };
+        const verificationHandled = await handleVerification(undefined, epoch);
+        if (interrupted()) return { ok: false, reason: 'interrupted' };
 
         if (verificationHandled) {
             const completedAfterVerification = await waitForCondition(() => isCompletionPage(), 1800, 250);
             if (!completedAfterVerification) {
                 const retrySubmit = getSubmitButton();
-                if (retrySubmit && !getAliyunCaptchaPopup() && !getSecurityCheckDialog()) {
-                    clickActionButton(retrySubmit);
-                    await handleVerification();
+                if (retrySubmit && !getAliyunCaptchaPopup() && !getSecurityCheckDialog() && !interrupted()) {
+                    clickActionButton(retrySubmit, epoch);
+                    if (!interrupted()) await handleVerification(undefined, epoch);
                 }
             }
         } else {
@@ -6989,6 +7030,7 @@
         }
 
         // 只接受明确的完成页信号。按钮可能因加载、校验或 DOM 重绘暂时消失，不能据此判定成功。
+        if (interrupted()) return { ok: false, reason: 'interrupted' };
         const navigated = await waitForCondition(() => {
             return isCompletionPage();
         }, 8000, 250);
@@ -7002,12 +7044,13 @@
     }
 
     async function runOneAutomationSubmission() {
+        const attemptEpoch = automationEpoch;
         try {
             showAutomationProgress();
             captureAttemptQuotaSnapshot();
 
             const started = await ensureSurveyStarted();
-            if (!isAutomationStillActive()) {
+            if (!isAutomationStillActive() || attemptEpoch !== automationEpoch) {
                 return;
             }
             if (!started) {
@@ -7015,60 +7058,22 @@
             }
 
             const result = await fillAllQuestions();
-            if (!isAutomationStillActive()) {
+            if (!isAutomationStillActive() || attemptEpoch !== automationEpoch) {
                 return;
             }
-            if (result && result.riskControlled) {
-                // 已被风控判定并自动暂停，切勿再走下面的重试分支。
-                return;
-            }
-            if (result && result.submitted) {
-                await advanceToNextSubmission();
-                return;
-            }
-
-            // Wait a bit to look more natural
-            await scaledDelay(1100, 1800);
-            if (!isAutomationStillActive()) {
-                return;
-            }
-
-            const submitResult = await submitSurvey();
-            if (!isAutomationStillActive()) {
-                return;
-            }
-            if (!submitResult.ok) {
-                if (submitResult.reason === 'no-submit-button') {
-                    throw new Error('未找到提交按钮');
-                }
-                // 验证失败：不累计 failed，交给上层 catch 走重试。
-                // failed 仅在用户主动「跳过当前份」时累加，避免重试期间放大失败计数。
-                // 但连续多次验证失败通常是服务端按设备/IP 风控（脚本无法绕过），
-                // 此时继续空撞只会把风控等级撞得更高，因此计数到阈值就主动暂停。
-                if (submitResult.verificationFailed && noteVerificationFailure()) {
-                    return;
-                }
-                throw new Error('提交未成功（可能验证码未通过）');
-            }
-
-            // 提交成功：主动推进到下一份，不被动依赖感谢页 handleCompletion。
-            // 感谢页 URL 多变且 isCompletionPage 可能漏判，这里作为主续跑路径。
-            await advanceToNextSubmission();
+            if (result.submitted) handleCompletion();
         } catch (error) {
+            const session = loadAutomationSession();
+            if (attemptEpoch !== automationEpoch || !session || isAutomationInterrupted()) return;
             logWarning('自动化单次提交出错', error);
             const message = error.message || '未知错误';
-            const session = loadAutomationSession();
-            if (!session || isAutomationAborted()) {
-                endAutomationSession(`提交出错: ${message}`);
-                return;
-            }
+            clearPendingSubmission(session);
             restoreAttemptQuotaSnapshot(session);
             session.retryCount = Math.max(0, Number(session.retryCount) || 0) + 1;
             session.lastError = `本次执行失败：${message}`;
             session.attemptQuotaSnapshot = null;
             const maxRetries = Math.max(0, Number(session.maxRetries) || 2);
             if (session.retryCount <= maxRetries) {
-                session.paused = false;
                 saveAutomationSession(session);
                 updateAutomationProgress();
                 showToast(`执行失败，正在进行第 ${session.retryCount} 次重试。`, { duration: 3500 });
@@ -7082,36 +7087,6 @@
         }
     }
 
-    // 提交成功后减少剩余份数并跳回问卷首页续跑下一份，或正常结束。
-    async function advanceToNextSubmission() {
-        if (isCompletionPage()) {
-            handleCompletion();
-            return;
-        }
-        const session = loadAutomationSession();
-        if (!session) {
-            // 没有会话（可能已被 handleCompletion 处理过），交给后续 init 检查
-            return;
-        }
-        let remaining = Math.max(0, Number(session.remaining) || 0);
-        remaining = Math.max(0, remaining - 1);
-        session.remaining = remaining;
-        session.retryCount = 0;
-        session.verifyFailures = 0;
-        session.lastError = '';
-        session.attemptQuotaSnapshot = null;
-        session.completionHandled = false;
-        saveAutomationSession(session);
-
-        if (remaining <= 0) {
-            endAutomationSession('所有自动化提交任务已完成！');
-            return;
-        }
-
-        ensureTotalCountForAutomation();
-        scheduleNextSubmissionRedirect(session);
-    }
-
     async function executeAutoFillAndSubmit() {
         if (!isAutomationStillActive()) {
             return;
@@ -7122,7 +7097,7 @@
     async function withQuotaRollback(callback) {
         let snapshot = null;
         try {
-            snapshot = localStorage.getItem(QUOTA_STATE_KEY);
+            snapshot = taskStore.read(QUOTA_STATE_KEY);
         } catch (error) {
             // 读不到快照就无法保证能回滚。此时若静默继续，下一次「配额不足」
             // 会把本次尝试的消耗算进总数，用户看到份数凭空减少却查不到原因。
@@ -7133,9 +7108,9 @@
         } finally {
             try {
                 if (snapshot === null) {
-                    localStorage.removeItem(QUOTA_STATE_KEY);
+                    taskStore.remove(QUOTA_STATE_KEY);
                 } else {
-                    localStorage.setItem(QUOTA_STATE_KEY, snapshot);
+                    taskStore.write(QUOTA_STATE_KEY, snapshot);
                 }
             } catch (error) {
                 logWarning('恢复配额快照失败', error);
@@ -7216,7 +7191,7 @@
         }
         let quotaSnapshot = null;
         try {
-            quotaSnapshot = localStorage.getItem(QUOTA_STATE_KEY);
+            quotaSnapshot = taskStore.read(QUOTA_STATE_KEY);
         } catch (error) {}
         try {
             const started = await ensureSurveyStarted();
@@ -7269,9 +7244,9 @@
         } finally {
             try {
                 if (quotaSnapshot === null) {
-                    localStorage.removeItem(QUOTA_STATE_KEY);
+                    taskStore.remove(QUOTA_STATE_KEY);
                 } else {
-                    localStorage.setItem(QUOTA_STATE_KEY, quotaSnapshot);
+                    taskStore.write(QUOTA_STATE_KEY, quotaSnapshot);
                 }
             } catch (error) {}
         }

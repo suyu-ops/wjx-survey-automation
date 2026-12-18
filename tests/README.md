@@ -21,9 +21,12 @@ node tests/robustness.test.js    # 11 项：空页面、畸形 DOM、缺属性�
 node tests/lifecycle.test.js     # 15 项：会话状态机、配额快照回滚
 node tests/pagination.test.js    # 44 项：分页不丢配置、一键随机覆盖全页
 node tests/persist.test.js       # 9 项：份数刷新不被覆盖、清除后不被写回
+node tests/audit-repro.js        # 40 项：审计发现的缺陷、任务隔离、提交导航与极值边界
 ```
 
-合计 **186 项断言**。
+以上既有套件合计 **220 项断言**。审计回归另有 40 项，包含 9 个对照场景，以及本地浏览器模拟与隔离 VM 复现。
+
+多个浏览器测试可能并行运行。测试使用各自的临时 Chrome 用户目录，持久化测试端口为 9350，分页测试端口为 9349。
 
 ## 性能对照（可选）
 

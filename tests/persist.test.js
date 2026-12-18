@@ -19,7 +19,7 @@ function ok(cond, name, extra) {
 }
 
 (async () => {
-  const browser = new Browser(9349);
+  const browser = new Browser(9350);
   await browser.launch();
   const page = await browser.newPage();
   if (!page) throw new Error('无法创建页面');

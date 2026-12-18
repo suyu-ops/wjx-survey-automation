@@ -76,7 +76,7 @@ eval(pullConst('EXCLUSIVE_PHRASE_PATTERN').replace('const EXCLUSIVE_PHRASE_PATTE
 load('cleanText', 'clampScore', 'escapeHtml', 'trimOptionPrefix', 'dedupeTexts',
   'computeIdCardChecksum', 'isValidIdCard', 'isContentAllowedForRequirement',
   'generateValueForRequirement', 'suggestGapfillValue', 'randomInt',
-  'pickWeightedIndex', 'pickMultipleIndices', 'distributeRatiosToTotal',
+  'pickWeightedIndex', 'pickMultipleIndices', 'allocateShares', 'distributeRatiosToTotal',
   'distributeCountsEvenly', 'fisherYatesShuffle', 'parseRelations',
   'normalizeDistributionMode', 'getQuestionTypeLabel', 'formatRequirementHint',
   'readNumericBound', 'getMatrixRowIndexBase', 'getMatrixQuotaRowIndex',
@@ -190,17 +190,17 @@ console.log('\n===== 7. 占比分配 =====');
 }
 
 console.log('\n===== 8. 关联题解析（问卷星真实语法） =====');
-// 语法来源：jqmobo2.js —— | 与 $ 是跨题 AND，; 是同一父题内的选项 OR。
+// jqmobo2.js 的 handleItemRelation 用 | 表示 AND，$ 表示 OR，组内分号表示任选。
 eq(parseRelations({ getAttribute: () => '14,1' }), [{ topicId: '14', optionIndex: 1 }], 'parseRelations 单条');
 eq(parseRelations({ getAttribute: () => '14,1;3' }),
   [{ topicId: '14', optionIndex: 1 }, { topicId: '14', optionIndex: 3 }], 'parseRelations 分号=同题多选项');
 eq(parseRelations({ getAttribute: () => '6,2|7,2;3' }),
-  [{ topicId: '6', optionIndex: 2 }, { topicId: '7', optionIndex: 2 }, { topicId: '7', optionIndex: 3 }],
+  [{ topicId: '6', optionIndex: 2, andGroup: 0 }, { topicId: '7', optionIndex: 2, andGroup: 1 }, { topicId: '7', optionIndex: 3, andGroup: 1 }],
   'parseRelations 竖线=跨题 AND（旧实现整条丢弃）');
 eq(parseRelations({ getAttribute: () => '152,2;3$153,2;3' }),
   [{ topicId: '152', optionIndex: 2 }, { topicId: '152', optionIndex: 3 },
    { topicId: '153', optionIndex: 2 }, { topicId: '153', optionIndex: 3 }],
-  'parseRelations 美元符=跨题 AND（旧实现拼成 3153）');
+  'parseRelations 美元符=跨题 OR（旧实现拼成 3153）');
 eq(parseRelations({ getAttribute: () => '0' }), [], 'parseRelations 0 视为无条件');
 eq(parseRelations({ getAttribute: () => '' }), [], 'parseRelations 空');
 eq(parseRelations({ getAttribute: () => '14' }), [], 'parseRelations 缺选项号');
