@@ -315,6 +315,17 @@ check('仅配置相等权重时刷新仍保留配置', radio, [1, 1], () => {
   refreshQuestions({silent: true, preserveInputs: false});
   return loadConfig().questions[0].weights;
 });
+check('面板反馈入口使用指定 QQ 群链接和官方群图片', text, [
+  'https://qm.qq.com/cgi-bin/qm/qr?k=eaD75euXXiX0pi2EbBjm8gK0XpU_ahhp&jump_from=webapi&authKey=/IfdPa2o7YT8NAE0Y3PTws96lwWDN+a6yWyQr9c8AruYw2y+EFUt7us3T9f/6y/c',
+  '//pub.idqqimg.com/wpa/images/group.png',
+  '星夜提取工具',
+  1
+], () => {
+  const link = document.querySelector('.wjx-head-actions .wjx-feedback-link');
+  const image = link?.querySelector('img');
+  return [link?.getAttribute('href'), image?.getAttribute('src'), image?.getAttribute('alt'),
+    document.querySelectorAll('.wjx-head-actions a').length];
+});
 
 // 使用真实的文档导航，确认点击触发整页跳转后依然能识别本次提交。
 async function completionNavigation(page, file, done) {

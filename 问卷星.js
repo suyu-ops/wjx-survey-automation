@@ -3,7 +3,8 @@
 // @name:zh-CN   问卷星自动填写助手（增强版）
 // @name:en      WJX Auto-Fill Assistant (Enhanced)
 // @namespace    https://wjx.panel.local
-// @version      2.0.6
+// @version      2.0.7
+// @updateLog 2.0.7 - 面板反馈入口改为星夜提取工具 QQ 群图片和邀请链接。
 // @updateLog 2.0.6 - 修复审计发现的 26 类缺陷：提交中断与暂停、成功回执、会话/配额隔离、关联题语义、配置保存、配额边界及题型填写校验。新增 40 项本地定向测试。
 // @description  问卷星自动填写助手：自动批量填写并提交问卷，识别 11 类题型（单选/多选/下拉/矩阵/填空/填空组/排序/比重/地区/评分/关联题），按比例或次数配置选项，支持多页问卷、配置导入导出、风控自动暂停。纯前端，不联网、不上传、不收集任何数据。自动批量提交可能触发网站风控，请仅在获得授权的问卷中使用。
 // @updateLog 2.0.4 - 只改元信息，不动任何逻辑（断言仍为 215）：① 脚本名由「问卷星答题配置助手」改为「问卷星自动填写助手」。「答题配置助手」是站在实现视角描述内部的配置面板，而用户在脚本平台实际搜的是「问卷星 自动填写」「问卷星 批量 提交」——旧名一个都命中不了，这是唯一能被搜到的字段，等于白放着。新名保留「问卷星」「自动填写」「助手」三个高频词，仍在 16 字内不会被列表页截断。② 同步补 @name:zh-CN / @name:en，让中英文界面各显示对应名称，不再占用 @name 长度。③ @description 开头从「问卷星填写辅助工具：识别常见题型」改为「问卷星自动填写助手：自动批量填写并提交问卷，识别 11 类题型」，把搜索结果里能展示的前 30 字塞满关键词并把题型数写成具体数字——描述前段是 GreasyFork 等平台在列表页唯一会展开的文本。④ 有意不采用「公益」「最强」这类词作为名字的一部分：本脚本以自动批量提交为主要用法，挂「公益」与 README 风险提示自相矛盾；而 README 里的「最强」是有出处的（与 4.1.4 及 3 个同类实现逐项对比、并主动交代调研边界），名字里那个无条件的「最强」会把它一起拉低可信度，且是同类作者挑刺与差评的最低成本靶子。 修「导入自己导出的配置必定失败」：0.1.0 到 2.0.2 所有版本的导出功能都是好的、导入功能全都是坏的，用户手里任何一份旧配置（0.1.x 的、2.0.0 的、2.0.1 的）都导不进去，提示却统一是「配置文件解析失败，请检查 JSON 格式」，于是只能怀疑文件本身坏了。根因在 mergeConfig：它写的是 previous.weights.length === question.weights.length，而问卷星扫描出的填空组（gapfill，如「出生日期：__年__月__日」）和文本题（text）根本没有 weights 字段，normalizeImportedConfig 又照例给每道导入题补上 weights: []，两者一叠加，读 question.weights.length 时抛 TypeError: Cannot read properties of undefined (reading 'length')。真正的致命之处是 importConfigFromFile 把 JSON.parse 和 applyImportedConfig 塞进了同一个 try/catch，这个 TypeError 被吞掉后直接报成「JSON 格式错误」。本次修三处：① mergeConfig 的 weights 分支显式判 Array.isArray(question.weights)，text 分支同样对 question.content 兜底（导入的 text 题不带 content）；② applyImportedConfig 里同名逻辑一并加固；③ 解析与应用拆成两个 try——JSON 坏了就说 JSON 坏了，应用阶段出错则提示「配置读取成功但应用时出错，请反馈该文件」，并走 logWarning 把真实异常写进控制台，不再让合法文件背上「格式错误」的锅。断言 208 → 215。
@@ -374,27 +375,17 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            min-height: 28px;
-            padding: 0 11px;
+            min-height: 24px;
             box-sizing: border-box;
-            border-radius: 9999px;
-            color: #ffffff;
-            background: linear-gradient(100deg, #3b82f6, #2563eb);
-            box-shadow: 0 4px 10px -6px rgba(37, 99, 235, 0.8);
             text-decoration: none;
-            font-size: 11px;
-            font-weight: 600;
             white-space: nowrap;
-            transition: filter 0.18s ease, box-shadow 0.18s ease;
         }
-        #${PANEL_ID} .wjx-feedback-link:hover {
-            color: #ffffff;
-            filter: brightness(1.06);
-            box-shadow: 0 7px 14px -6px rgba(37, 99, 235, 0.85);
-        }
-        #${PANEL_ID} .wjx-feedback-link:focus-visible {
-            outline: 3px solid rgba(37, 99, 235, 0.25);
-            outline-offset: 2px;
+        #${PANEL_ID} .wjx-feedback-link img {
+            display: block;
+            width: auto;
+            height: 24px;
+            max-width: 120px;
+            border: 0;
         }
         /* 唯一的滚动容器：面板高度固定，设置区与题目区共享这一层滚动。
            题目列表本身另做一层独立滚动（见 .wjx-questions-body），
@@ -1535,8 +1526,8 @@
                     </div>
                     <div class="wjx-head-actions">
                         <a class="wjx-feedback-link"
-                           href="https://qm.qq.com/cgi-bin/qm/qr?k=576pg6G95bKB3A1nGXaUo3pY_xYdeBEW&amp;jump_from=webapi&amp;authKey=VEDKaRZobYLzHSWu87P/RqGVH6E7FiPrCfcNpkBURCDt3TbVCWJ8mUZ3yh3obWIa"
-                           target="_blank" rel="noopener noreferrer" title="加入 QQ 群反馈问题">QQ群反馈</a>
+                           href="https://qm.qq.com/cgi-bin/qm/qr?k=eaD75euXXiX0pi2EbBjm8gK0XpU_ahhp&amp;jump_from=webapi&amp;authKey=/IfdPa2o7YT8NAE0Y3PTws96lwWDN+a6yWyQr9c8AruYw2y+EFUt7us3T9f/6y/c"
+                           target="_blank" rel="noopener noreferrer" title="加入星夜提取工具 QQ 群反馈问题"><img border="0" src="//pub.idqqimg.com/wpa/images/group.png" alt="星夜提取工具" title="星夜提取工具"></a>
                         <button type="button" class="wjx-toggle" id="wjx-toggle-panel" aria-label="收起面板">收起</button>
                     </div>
                 </div>
